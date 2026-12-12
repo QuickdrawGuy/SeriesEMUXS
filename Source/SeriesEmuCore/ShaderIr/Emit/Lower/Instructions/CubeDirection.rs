@@ -84,6 +84,9 @@ pub(in crate::ShaderIr::Emit::Lower) fn cube_direction(&mut self, s: V, t: V, fa
             Some("cmpswap") => Some(u32::MAX),
             Some(_) => return Err(name),
         };
+        if atomic.is_some() {
+            self.builder_fence();
+        }
 
         let narrow = match name {
             "buffer_load_ubyte" | "buffer_store_byte" => Some((8, false)),

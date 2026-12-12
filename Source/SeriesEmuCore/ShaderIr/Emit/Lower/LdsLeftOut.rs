@@ -407,6 +407,19 @@ pub fn set_host_max_wave(lanes: u32) {
     HOST_MAX_WAVE.store(lanes, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// The host card is AMD's: set once when the host device is made, before the first
+/// translation. A few translations take a form AMD's shader compiler gets right (see
+/// [`host_is_amd`]'s users); the shader cache keys on it.
+static HOST_AMD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_host_amd(amd: bool) {
+    HOST_AMD.store(amd, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn host_is_amd() -> bool {
+    HOST_AMD.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 
 pub(in crate::ShaderIr::Emit::Lower) static HOST_MIN_WAVE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(32);
 

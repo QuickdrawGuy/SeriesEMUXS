@@ -401,6 +401,7 @@ pub(in crate::ShaderIr::Emit::Lower) fn barycentric(&mut self, kind: Barycentric
             Some(x) => self.i32_of(x)?,
             None => self.s.m.i32(0),
         };
+        self.builder_fence();
         let (h, byte) = self.memory(lo, hi, guard);
         let c = self.cur;
 

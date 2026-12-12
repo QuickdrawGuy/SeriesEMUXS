@@ -11,30 +11,25 @@ pub fn heap_handle(
     ) -> V {
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
 
+        // On AMD a non-uniform handle's index is worked out on its own: the optimiser merges
+        // equal calls, and a non-uniform handle sharing its index with a uniform one made
+        // AMD's shader compiler read a null pointer (a crash in amdxc64.dll). The operands of
+        // its UMin go the other way round, which no merge matches; the value is the same.
+        let apart = nonuniform && crate::ShaderIr::Emit::host_is_amd();
+        let umin = |this: &mut Self, value: V, bound: V| {
+            let i32t = this.t.i32;
+            let args = if apart { [bound, value] } else { [value, bound] };
+            this.op(block, "binary.i32", Attr::ReadNone, i32t, 40, &args)
+        };
         let index = if !sampler && limit != 0 {
             let null = self.m.i32(limit);
-            let i32t = self.t.i32;
-            let v = self.op(
-                block,
-                "binary.i32",
-                Attr::ReadNone,
-                i32t,
-                40,
-                &[index, null],
-            );
-            v
+            umin(self, index, null)
         } else if sampler {
             let last = self.m.i32(2047);
-            let i32t = self.t.i32;
-            let v = self.op(
-                block,
-                "binary.i32",
-                Attr::ReadNone,
-                i32t,
-                40,
-                &[index, last],
-            );
-            v
+            umin(self, index, last)
+        } else if apart {
+            let all = self.m.i32(u32::MAX);
+            umin(self, index, all)
         } else {
             index
         };

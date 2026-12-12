@@ -323,8 +323,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                     at = before;
                     len += n;
                 }
-                if let Some(&n) = h.free.get(&(at + len)) {
-                    h.free.remove(&(at + len));
+                if let Some(n) = h.free.remove(&(at + len)) {
                     len += n;
                 }
                 h.free.insert(at, len);
@@ -348,7 +347,8 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                     && crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target());
                 let release_now = other_empty
                     || vram_over_target
-                    || (kind != Kind::Card as usize && *low_ram.get_or_insert_with(low_physical_ram));
+                    || (kind != Kind::Card as usize
+                        && *low_ram.get_or_insert_with(low_physical_ram));
                 if release_now && let Some(h) = pool.heaps[heap].take() {
                     out.push((kind, h));
                 }

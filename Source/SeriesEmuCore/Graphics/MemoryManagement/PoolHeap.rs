@@ -414,38 +414,30 @@ fn lay_out(
         size: u64,
         alignment: u64,
         heap: usize,
+        mapped: u64,
     }
 
-    /// Places every member, largest first, at the lowest offset where it overlaps no
-    /// member but its peers.
+    /// Places every member, largest first, at the lowest aligned offset where it overlaps no
+    /// member beyond its peer overlap limit.
     fn pack(
         ones: &[One],
         order: &[usize],
         peers: &[Vec<(usize, u64)>],
     ) -> ([Vec<(u64, u64, usize)>; 3], Vec<u64>) {
         let mut placed: [Vec<(u64, u64, usize)>; 3] = Default::default();
-        let mut ends: [Vec<u64>; 3] = [vec![0], vec![0], vec![0]];
         let mut offsets = vec![0u64; ones.len()];
 
         for &i in order {
             let one = &ones[i];
             let there = &mut placed[one.heap];
-            let bucket_ends = &mut ends[one.heap];
             let my_peers = peers[i].as_slice();
             let size = one.size;
             let align = one.alignment;
 
-            let mut chosen = 0u64;
-            let mut min_next = 0u64;
-            let mut last_tried = u64::MAX;
-
-            for &raw_end in bucket_ends.iter() {
-                let at = raw_end.next_multiple_of(align);
-                if at == last_tried || at < min_next {
-                    continue;
-                }
-                last_tried = at;
+            let mut at = 0u64;
+            let chosen = loop {
                 let at_end = at + size;
+                let mut next_at = 0u64;
                 let mut blocked = false;
 
                 for &(from, to, j) in there.iter() {
@@ -457,30 +449,24 @@ fn lay_out(
                         if overlap <= limit {
                             continue;
                         }
-                        min_next = min_next.max(from.max(to.saturating_sub(limit)));
+                        next_at = next_at.max(from.max(to.saturating_sub(limit)));
                     } else {
-                        min_next = min_next.max(to);
+                        next_at = next_at.max(to);
                     }
                     blocked = true;
-                    break;
                 }
 
                 if !blocked {
-                    chosen = at;
-                    break;
+                    break at;
                 }
-            }
+                at = next_at.max(at + 1).next_multiple_of(align);
+            };
 
             offsets[i] = chosen;
-            let end = chosen + size;
-            there.push((chosen, end, i));
-            if let Err(spot) = bucket_ends.binary_search(&end) {
-                bucket_ends.insert(spot, end);
-            }
+            there.push((chosen, chosen + size, i));
         }
         (placed, offsets)
     }
-
 
     let mut ones: Vec<One> = Vec::new();
     let mut on_page: FastHashMap<[usize; 2], Vec<(usize, usize, usize)>> = FastHashMap::default();
@@ -523,9 +509,11 @@ fn lay_out(
         };
 
         let idx = ones.len();
+        let mut mapped = 0u64;
         for p in pages[page_cursor..].iter().take_while(|p| p.0 < m.end) {
             let from = address.max(p.0) - p.0;
             let to = m.end.min(p.0 + PAGE) - p.0;
+            mapped += (to - from) as u64;
             on_page.entry(p.1).or_default().push((idx, from, to));
         }
 
@@ -535,6 +523,7 @@ fn lay_out(
             size,
             alignment,
             heap: if one_heap { 0 } else { kind(&m.desc) },
+            mapped,
         });
     }
 
@@ -575,14 +564,14 @@ fn lay_out(
     // other the title still used (coloured lines at edges and the water's edge, blotches in
     // reflections on paint, glass and floors); neighbours that only touch at a page edge
     // share no bytes and are placed side by side.
-    let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
+  let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
     for (&(later, earlier), &common) in &pair_common {
         let (a, b) = (&ones[later], &ones[earlier]);
         let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
             && b.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-        let limit = if buffers || same(&a.desc, &b.desc) { u64::MAX } else { common };
-        if limit > 0 {
-            peers[later].push((earlier, limit));
+        let full_alias = common > 0 && common >= a.mapped.min(b.mapped);
+        if buffers || same(&a.desc, &b.desc) || full_alias {
+            peers[later].push((earlier, u64::MAX));
         }
     }
     for list in &mut peers {
