@@ -172,7 +172,7 @@ fn fg_headroom_for(generated_each: u32) -> u64 {
         return 0;
     }
     let extra = u64::from(generated_each.saturating_sub(1)) << 27;
-    ((512 << 20) + extra).min(1024 << 20)
+    ((768 << 20) + extra).min(1280 << 20)
 }
 
 #[inline]

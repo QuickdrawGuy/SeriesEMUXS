@@ -195,8 +195,8 @@ fn worker_count_capped_by_physical_ram_unless_forced() {
 
     assert_eq!(ram_worker_cap(Some(16 * gib)), 4);
     assert_eq!(ram_worker_cap(Some(16 * gib + 512 * mib)), 4);
-    assert_eq!(ram_worker_cap(Some(16 * gib + 513 * mib)), 6);
-    assert_eq!(ram_worker_cap(Some(24 * gib + 512 * mib)), 6);
+    assert_eq!(ram_worker_cap(Some(16 * gib + 513 * mib)), 4);
+    assert_eq!(ram_worker_cap(Some(24 * gib + 512 * mib)), 4);
     assert_eq!(ram_worker_cap(Some(25 * gib)), 12);
     assert_eq!(ram_worker_cap(Some(32 * gib + 512 * mib)), 12);
     assert_eq!(ram_worker_cap(Some(33 * gib)), 16);
@@ -223,7 +223,7 @@ fn worker_count_capped_by_physical_ram_unless_forced() {
 
     assert_eq!(
         resolve_worker_count_for(32, Some("high"), Some(24 * gib), false),
-        (6, Some(24))
+        (4, Some(24))
     );
     assert_eq!(
         resolve_worker_count_for(24, None, Some(32 * gib), false),
@@ -314,7 +314,7 @@ fn trickle_pauses_on_wait_requested_hold_and_memory_pressure() {
         false,
         false,
         0,
-        Some((16 * gib, 1536 * mib, 2 * gib))
+        Some((16 * gib, 3 * gib, 4 * gib))
     ));
 
     assert!(!trickle_should_pause(0, false, false, 0, None));
@@ -329,14 +329,14 @@ fn trickle_pauses_on_wait_requested_hold_and_memory_pressure() {
         false,
         false,
         0,
-        Some((16 * gib, 1535 * mib, 6 * gib))
+        Some((16 * gib, 3 * gib - mib, 6 * gib))
     ));
     assert!(trickle_should_pause(
         0,
         false,
         false,
         0,
-        Some((16 * gib, 4 * gib, 2047 * mib))
+        Some((16 * gib, 4 * gib, 4 * gib - mib))
     ));
 
     assert!(!parse_tier2_trickle(None));
@@ -350,17 +350,17 @@ fn trickle_pauses_on_wait_requested_hold_and_memory_pressure() {
 
     assert_eq!(
         trickle_yield_duration(Some(16 * gib), 16),
-        Duration::from_millis(50)
+        Duration::from_millis(100)
     );
     assert_eq!(
         trickle_yield_duration(Some(32 * gib), 8),
-        Duration::from_millis(50)
+        Duration::from_millis(100)
     );
     assert_eq!(
         trickle_yield_duration(Some(32 * gib), 16),
-        Duration::from_millis(25)
+        Duration::from_millis(60)
     );
-    assert_eq!(trickle_yield_duration(None, 12), Duration::from_millis(25));
+    assert_eq!(trickle_yield_duration(None, 12), Duration::from_millis(60));
 }
 
 #[test]

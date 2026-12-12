@@ -23,7 +23,7 @@ pub(in crate::Runtime::Modules::GameInput::Mouse) fn handle_raw_input_lparam(lpa
     if !mnk_enabled() || crate::Runtime::Settings::is_open() || crate::Runtime::MapMouse::is_map_active() {
         return;
     }
-    if check_foreground && !foreground_is_ours_cached() {
+    if check_foreground && !foreground_is_ours() {
         return;
     }
     if !semu_kbm_active() && !CAPTURED.load(Ordering::Relaxed) {
@@ -439,15 +439,13 @@ pub(in crate::Runtime::Modules::GameInput::Mouse) fn smooth_mouse_stick(
             f.last_motion = Some(now);
         }
         if f.last_motion
-            .is_none_or(|t| now.duration_since(t) >= LOOK_IDLE)
+            .is_none_or(|t| now.duration_since(t).as_millis() >= 40)
         {
             f.vx = 0.0;
             f.vy = 0.0;
             return (0.0, 0.0);
         }
-        // A short time constant: enough to even out the poll's uneven sample sizes,
-        // without the stick trailing the hand (20 ms before).
-        let weight = 1.0 - (-dt / LOOK_SMOOTH_SECONDS).exp();
+        let weight = 1.0 - (-dt / 0.020).exp();
 
         let scale = if use_bindings_scale {
             sens * 0.008 / dt
@@ -468,29 +466,4 @@ pub(in crate::Runtime::Modules::GameInput::Mouse) fn smooth_mouse_stick(
     }
     let gain = (0.24 + 0.76 * length.min(1.0)) / length;
     ((vx * gain).clamp(-1.0, 1.0), (vy * gain).clamp(-1.0, 1.0))
-}
-
-/// The stick look's smoothing time constant.
-const LOOK_SMOOTH_SECONDS: f32 = 0.010;
-
-/// How long without motion before the stick look returns to centre.
-const LOOK_IDLE: std::time::Duration = std::time::Duration::from_millis(25);
-
-/// [`foreground_is_ours`], asked at most every few milliseconds: a high-rate mouse sends
-/// thousands of reports a second, and each asked the window manager twice.
-#[cfg(windows)]
-pub(in crate::Runtime::Modules::GameInput::Mouse) fn foreground_is_ours_cached() -> bool {
-    use std::sync::atomic::{AtomicBool, AtomicU64};
-    static ASKED_AT: AtomicU64 = AtomicU64::new(0);
-    static OURS: AtomicBool = AtomicBool::new(false);
-    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let now = START.get_or_init(Instant::now).elapsed().as_micros() as u64 + 1;
-    let at = ASKED_AT.load(Ordering::Relaxed);
-    if at != 0 && now.saturating_sub(at) < 5_000 {
-        return OURS.load(Ordering::Relaxed);
-    }
-    let ours = foreground_is_ours();
-    OURS.store(ours, Ordering::Relaxed);
-    ASKED_AT.store(now, Ordering::Relaxed);
-    ours
 }

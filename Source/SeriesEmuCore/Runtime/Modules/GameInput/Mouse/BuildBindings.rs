@@ -527,14 +527,6 @@ pub(in crate::Runtime::Modules::GameInput::Mouse) fn ensure_raw_input_thread() -
                         let _ = tx.send(false);
                         return;
                     }
-                    // Mouse reports are handed to the camera the moment they arrive: this thread
-                    // runs ahead of the game's own so a busy frame does not hold them back.
-                    {
-                        use windows_sys::Win32::System::Threading::{
-                            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
-                        };
-                        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
-                    }
                     tracing::info!("mouse: dedicated SeriesEmu-rawinput thread started");
                     let _ = tx.send(true);
                     let mut msg = std::mem::zeroed::<wm::MSG>();

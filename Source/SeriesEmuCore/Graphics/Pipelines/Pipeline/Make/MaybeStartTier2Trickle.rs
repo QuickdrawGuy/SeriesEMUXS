@@ -285,9 +285,9 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn tier2_trickle_enabled() ->
     })
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline::Make) const TRICKLE_MIN_AVAIL_PHYS: u64 = 1536 << 20;
+pub(in crate::Graphics::Pipelines::Pipeline::Make) const TRICKLE_MIN_AVAIL_PHYS: u64 = 3 << 30;
 
-pub(in crate::Graphics::Pipelines::Pipeline::Make) const TRICKLE_MIN_AVAIL_COMMIT: u64 = 2 << 30;
+pub(in crate::Graphics::Pipelines::Pipeline::Make) const TRICKLE_MIN_AVAIL_COMMIT: u64 = 4 << 30;
 
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn trickle_should_pause(
     in_wait: u64,
@@ -310,9 +310,9 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn trickle_should_pause(
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn trickle_yield_duration(total_phys: Option<u64>, logical_cores: usize) -> Duration {
     let low_ram = total_phys.is_some_and(|total| total > 0 && total < (20 << 30));
     if low_ram || logical_cores <= 8 {
-        Duration::from_millis(50)
+        Duration::from_millis(100)
     } else {
-        Duration::from_millis(25)
+        Duration::from_millis(60)
     }
 }
 
@@ -370,7 +370,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn maybe_start_tier2_trickle(
         .name("SeriesEmu-pipelines-trickle".into())
         .spawn(move || {
             crate::System::Threads::hint_background();
-            set_current_thread_priority(-1);
+            set_current_thread_priority(-2);
             let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
             let total_phys = host_memory_status().map(|(total, _, _)| total);
             let yield_dur = trickle_yield_duration(total_phys, logical);
@@ -408,7 +408,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn maybe_start_tier2_trickle(
                     WAITING.load(Ordering::Relaxed),
                     host_memory_status(),
                 ) {
-                    std::thread::sleep(Duration::from_millis(50));
+                    std::thread::sleep(Duration::from_millis(100));
                 }
 
                 if super::super::Blobs::warm_map_hit(&item.key) {

@@ -213,7 +213,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn ram_worker_cap(
     const GIB_64_5: u64 = (64 << 30) + (512 << 20);
     match total_phys {
         Some(total) if total > 0 && total <= GIB_16_5 => 4,
-        Some(total) if total > 0 && total <= GIB_24_5 => 6,
+        Some(total) if total > 0 && total <= GIB_24_5 => 4,
         Some(total) if total > 0 && total <= GIB_32_5 => 12,
         Some(total) if total > 0 && total <= GIB_64_5 => 16,
         Some(total) if total > GIB_64_5 => 24,
@@ -257,7 +257,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn resolve_worker_pool(
     let bg = bg_workers.max(1);
     let urgent = if bg <= 1 {
         0
-    } else if low_ram {
+    } else if low_ram || bg <= 4 {
         2
     } else {
         4
@@ -400,7 +400,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn desired_bg_priority(
     if urgent_item || HOLD.load(Ordering::Relaxed) || AT_PHASES.load(Ordering::Relaxed) {
         0
     } else {
-        -1
+        -2
     }
 }
 
