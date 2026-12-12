@@ -1,0 +1,36 @@
+[package]
+name = "SeriesEmu"
+workspace = ".."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+build = "Build.rs"
+
+[[bin]]
+name = "SeriesEmu"
+path = "Main.rs"
+
+[dependencies]
+SeriesEmuCore.workspace = true
+anyhow.workspace = true
+blake3.workspace = true
+clap.workspace = true
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+flate2 = "1"
+memchr.workspace = true
+rfd = { version = "0.15", default-features = false, features = ["common-controls-v6"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+tracing.workspace = true
+walkdir.workspace = true
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }
+
+
+[lints]
+workspace = true

@@ -1,0 +1,12 @@
+# SeriesEmu in-game overlay (F10). Launcher settings are kept by the launcher itself.
+
+[overlay]
+enabled = true
+toggle_key = "F10"
+margin_px = 24
+refresh_hz = 2
+show_fps = true
+show_gpu = true
+show_cpu = true
+show_vram = true
+show_frametime = true
