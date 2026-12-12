@@ -8,6 +8,11 @@ Experimental Xbox Series (Scarlett / GDK) runtime and GPU translation layer for 
 
 ---
 
+## Showcase
+<img width="958" height="616" alt="asd" src="https://github.com/user-attachments/assets/e092fff7-2033-4ef3-a628-08456d3b7f29" />
+
+
+
 ## Architecture & Scope
 
 * **System Runtime:** Independent Rust implementation of core GDK / console OS services.
