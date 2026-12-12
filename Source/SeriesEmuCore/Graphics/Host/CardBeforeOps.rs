@@ -342,7 +342,6 @@ impl Host {
                 let compared = twin && at.checked_add(span.pieces).is_some_and(|end| end <= limit);
                 plan.ranges.push(CardRange {
                     shadow: Arc::clone(&shadow),
-                    declared: (from, to),
                     span,
                     at,
                     compared,
