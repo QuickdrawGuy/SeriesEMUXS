@@ -569,9 +569,9 @@ fn lay_out(
     drop(on_page);
 
     // Members that share a page of the title's memory overlap on the host by no more bytes
-    // than they share in the title's memory where one of them is drawn into, unless their
-    // bytes mean the same on both sides: two buffers (plain bytes) or two textures of one
-    // shape (one host layout) overlap freely, and so do textures the title only reads. A full overlap of textures of other shapes wrote one over the part of the
+    // than they share in the title's memory, unless their bytes mean the same on both sides:
+    // two buffers (plain bytes) or two textures of one shape (one host layout) overlap
+    // freely. A full overlap of textures of other shapes wrote one over the part of the
     // other the title still used (coloured lines at edges and the water's edge, blotches in
     // reflections on paint, glass and floors); neighbours that only touch at a page edge
     // share no bytes and are placed side by side.
@@ -580,14 +580,7 @@ fn lay_out(
         let (a, b) = (&ones[later], &ones[earlier]);
         let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
             && b.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-        // Only where something is drawn into (a render target or depth buffer, like the
-        // reflections) does the limit hold; textures the title only reads overlap freely.
-        let drawn = |d: &D3D12_RESOURCE_DESC| d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && kind(d) == 0;
-        let limit = if buffers || same(&a.desc, &b.desc) || !(drawn(&a.desc) || drawn(&b.desc)) {
-            u64::MAX
-        } else {
-            common
-        };
+        let limit = if buffers || same(&a.desc, &b.desc) { u64::MAX } else { common };
         if limit > 0 {
             peers[later].push((earlier, limit));
         }
