@@ -1,25 +1,27 @@
 use super::*;
 
+use std::sync::atomic::{AtomicBool, Ordering::Acquire, Ordering::Release};
+
 pub const HANDLE: u64 = 1 << 62;
 
+#[inline(always)]
 pub const fn is_handle(value: u64) -> bool {
-    value & HANDLE != 0
+    (value & HANDLE) != 0
 }
 
 pub(in crate::Graphics::Resources::Mips) const INDEX_BITS: u32 = 24;
-
 pub(in crate::Graphics::Resources::Mips) const GENERATION_BITS: u32 = 16;
-
 pub(crate) const RECORD_BITS: u32 = INDEX_BITS + GENERATION_BITS;
-
 pub(in crate::Graphics::Resources::Mips) const RECORD_MASK: u64 = (1 << RECORD_BITS) - 1;
 
-pub(in crate::Graphics::Resources::Mips) fn handle_of(index: u32, generation: u16) -> u64 {
-    HANDLE | u64::from(generation) << INDEX_BITS | u64::from(index)
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) const fn handle_of(index: u32, generation: u16) -> u64 {
+    HANDLE | ((generation as u64) << INDEX_BITS) | (index as u64)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn parts(value: u64) -> Option<(u32, u16)> {
-    if !is_handle(value) || value & !(HANDLE | RECORD_MASK) != 0 {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) const fn parts(value: u64) -> Option<(u32, u16)> {
+    if !is_handle(value) || (value & !(HANDLE | RECORD_MASK)) != 0 {
         return None;
     }
     Some((
@@ -28,42 +30,35 @@ pub(in crate::Graphics::Resources::Mips) fn parts(value: u64) -> Option<(u32, u1
     ))
 }
 
-pub(crate) fn to_record(value: u64) -> u64 {
+#[inline(always)]
+pub(crate) const fn to_record(value: u64) -> u64 {
     match parts(value) {
         Some(_) => value & RECORD_MASK,
         None => value & ((1 << INDEX_BITS) - 1),
     }
 }
 
-pub(crate) fn from_record(bits: u64) -> u64 {
-    HANDLE | bits & RECORD_MASK
+#[inline(always)]
+pub(crate) const fn from_record(bits: u64) -> u64 {
+    HANDLE | (bits & RECORD_MASK)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Whole,
-
     InPlace,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Range {
     pub kind: Kind,
-
     pub texinfo: usize,
-
     pub class: u64,
-
     pub desc: [u32; 14],
-
     pub first: u32,
-
     pub size: u64,
-
     pub cpu_read: bool,
-
     pub shifted: bool,
-
     pub content: Option<Content>,
 }
 
@@ -80,6 +75,7 @@ pub(crate) enum MipIdentity {
 }
 
 impl MipIdentity {
+    #[inline(always)]
     pub(crate) fn of_range(range: &Range) -> Option<Self> {
         range
             .content
@@ -99,62 +95,41 @@ pub(in crate::Graphics::Resources::Mips) type Hashes = BTreeMap<(u32, u32), (u64
 
 pub(in crate::Graphics::Resources::Mips) struct Change {
     pub(in crate::Graphics::Resources::Mips) id: u64,
-
     pub(in crate::Graphics::Resources::Mips) first: u32,
-
     pub(in crate::Graphics::Resources::Mips) new: (u32, u32),
-
     pub(in crate::Graphics::Resources::Mips) shape: Option<Arc<Shape>>,
     pub(in crate::Graphics::Resources::Mips) hosted: Option<Arc<Hosted>>,
-
     pub(in crate::Graphics::Resources::Mips) open: u32,
     pub(in crate::Graphics::Resources::Mips) issued: bool,
-
     pub(in crate::Graphics::Resources::Mips) read_failed: bool,
-
     pub(in crate::Graphics::Resources::Mips) done: BTreeSet<(u32, u32)>,
-
     pub(in crate::Graphics::Resources::Mips) cpu_slices: BTreeMap<u32, Vec<u8>>,
-
     pub(in crate::Graphics::Resources::Mips) name: Option<Name>,
-
     pub(in crate::Graphics::Resources::Mips) found: bool,
     pub(in crate::Graphics::Resources::Mips) found_hashes: Option<Arc<Hashes>>,
-
     pub(in crate::Graphics::Resources::Mips) hashes: Hashes,
 }
 
 pub(in crate::Graphics::Resources::Mips) struct Record {
     pub(in crate::Graphics::Resources::Mips) range: Range,
-
     pub(in crate::Graphics::Resources::Mips) key: [u32; 14],
-
     pub(in crate::Graphics::Resources::Mips) shown: Option<(u32, Arc<Shape>, Arc<Hosted>)>,
-
     pub(in crate::Graphics::Resources::Mips) shown_name: Option<Name>,
     pub(in crate::Graphics::Resources::Mips) shown_hashes: Option<Arc<Hashes>>,
-
     pub(in crate::Graphics::Resources::Mips) changes: VecDeque<Change>,
     pub(in crate::Graphics::Resources::Mips) next_change: u64,
-
     pub(in crate::Graphics::Resources::Mips) cpu_image: Option<CpuImage>,
-
     pub(in crate::Graphics::Resources::Mips) loaded: Option<Box<Loading>>,
 }
 
 pub(in crate::Graphics::Resources::Mips) struct Buffer {
     pub(in crate::Graphics::Resources::Mips) handle: u64,
-
     pub(in crate::Graphics::Resources::Mips) change: Option<u64>,
-
     pub(in crate::Graphics::Resources::Mips) offset: u64,
-
     pub(in crate::Graphics::Resources::Mips) memory: Arc<Memory>,
-
     pub(in crate::Graphics::Resources::Mips) landed: BTreeMap<usize, usize>,
     pub(in crate::Graphics::Resources::Mips) covered: usize,
     pub(in crate::Graphics::Resources::Mips) failed: bool,
-
     pub(in crate::Graphics::Resources::Mips) check: Option<Box<Check>>,
 }
 
@@ -163,27 +138,28 @@ pub(in crate::Graphics::Resources::Mips) struct Memory {
     pub(in crate::Graphics::Resources::Mips) len: usize,
 }
 
-// SAFETY: plain heap memory, written by the storage workers through their
-
+// SAFETY: heap buffer written by storage workers and read after completion.
 unsafe impl Send for Memory {}
-
 unsafe impl Sync for Memory {}
 
 impl Memory {
+    #[inline]
     pub(in crate::Graphics::Resources::Mips) fn zeroed(len: usize) -> Arc<Memory> {
         let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
         Arc::new(Memory { at, len })
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::Resources::Mips) unsafe fn bytes(&self) -> &[u8] {
-        // SAFETY: `zeroed`'s allocation, live while `self` is; the caller's.
+        // SAFETY: allocation stays live for the lifetime of `self`.
         unsafe { std::slice::from_raw_parts(self.at, self.len) }
     }
 }
 
 impl Drop for Memory {
+    #[inline]
     fn drop(&mut self) {
-        // SAFETY: the box `zeroed` made, freed only here.
+        // SAFETY: paired with `Box::into_raw` in `Memory::zeroed`.
         drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
     }
 }
@@ -215,13 +191,13 @@ pub(in crate::Graphics::Resources::Mips) struct Slot {
 pub(in crate::Graphics::Resources::Mips) struct Mips {
     pub(in crate::Graphics::Resources::Mips) slots: Vec<Slot>,
     pub(in crate::Graphics::Resources::Mips) free: VecDeque<u32>,
-
     pub(in crate::Graphics::Resources::Mips) buffers: BTreeMap<usize, Buffer>,
     pub(in crate::Graphics::Resources::Mips) store: Store,
 }
 
 pub(in crate::Graphics::Resources::Mips) static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
 
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R {
     let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Mips::default))
@@ -235,13 +211,11 @@ pub(crate) enum Op {
         buffer: ID3D12Resource,
         copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
     },
-
     Copy {
         from: Arc<Hosted>,
         into: Arc<Hosted>,
         subresources: Vec<(u32, u32)>,
     },
-
     Shows {
         handle: u64,
         hosted: Arc<Hosted>,
@@ -252,20 +226,41 @@ pub(crate) enum Op {
 unsafe impl Send for Op {}
 
 pub(in crate::Graphics::Resources::Mips) static OPS: Mutex<Vec<Op>> = Mutex::new(Vec::new());
+pub(in crate::Graphics::Resources::Mips) static OPS_NONEMPTY: AtomicBool = AtomicBool::new(false);
 
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn queue(ops: impl IntoIterator<Item = Op>) {
-    OPS.lock().unwrap_or_else(|e| e.into_inner()).extend(ops);
+    let mut guard = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    let before = guard.len();
+    guard.extend(ops);
+    if guard.len() > before {
+        OPS_NONEMPTY.store(true, Release);
+    }
 }
 
+#[inline]
 pub(crate) fn take() -> Vec<Op> {
-    std::mem::take(&mut *OPS.lock().unwrap_or_else(|e| e.into_inner()))
+    if !OPS_NONEMPTY.load(Acquire) {
+        return Vec::new();
+    }
+    let mut guard = OPS.lock().unwrap_or_else(|e| e.into_inner());
+    OPS_NONEMPTY.store(false, Release);
+    std::mem::take(&mut *guard)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn record(m: &mut Mips, handle: u64) -> Result<&mut Record, usize> {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) fn record(
+    m: &mut Mips,
+    handle: u64,
+) -> Result<&mut Record, usize> {
     record_in(&mut m.slots, handle)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn record_in(slots: &mut [Slot], handle: u64) -> Result<&mut Record, usize> {
+#[inline]
+pub(in crate::Graphics::Resources::Mips) fn record_in(
+    slots: &mut [Slot],
+    handle: u64,
+) -> Result<&mut Record, usize> {
     let (index, generation) = parts(handle).ok_or(UNKNOWN)?;
     let slot = slots.get_mut(index as usize).ok_or(UNKNOWN)?;
     if generation == 0 {
@@ -277,7 +272,12 @@ pub(in crate::Graphics::Resources::Mips) fn record_in(slots: &mut [Slot], handle
     slot.record.as_mut().ok_or(STALE)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn open_change(store: &mut Store, r: &mut Record, first: u32, new: (u32, u32)) {
+pub(in crate::Graphics::Resources::Mips) fn open_change(
+    store: &mut Store,
+    r: &mut Record,
+    first: u32,
+    new: (u32, u32),
+) {
     let shape = crate::Graphics::TextureEvents::handle_shape(&r.key, first);
     let name = r.range.content.filter(|_| !r.range.cpu_read).map(|c| Name {
         path: c.path,
@@ -321,6 +321,7 @@ pub(in crate::Graphics::Resources::Mips) fn open_change(store: &mut Store, r: &m
     });
 }
 
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn levels_of(r: &Record) -> u32 {
     crate::Graphics::TextureEvents::handle_shape(&r.key, 0).map_or(0, |s| s.layout().desc.mips)
 }
@@ -371,7 +372,7 @@ pub fn hand_out(range: &Range) -> u64 {
 pub(in crate::Graphics::Resources::Mips) fn insert(m: &mut Mips, record: Record) -> u64 {
     let index = match m.free.pop_front() {
         Some(i) => i,
-        None if m.slots.len() < 1 << INDEX_BITS => {
+        None if m.slots.len() < (1 << INDEX_BITS) => {
             m.slots.push(Slot {
                 generation: 1,
                 record: None,
@@ -391,7 +392,11 @@ pub(in crate::Graphics::Resources::Mips) fn insert(m: &mut Mips, record: Record)
     handle_of(index, slot.generation)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn mip_record(m: &mut Mips, handle: u64) -> Result<&mut Record, usize> {
+#[inline]
+pub(in crate::Graphics::Resources::Mips) fn mip_record(
+    m: &mut Mips,
+    handle: u64,
+) -> Result<&mut Record, usize> {
     record(m, handle).and_then(|r| {
         if r.loaded.is_some() {
             Err(OTHER_KIND)
@@ -435,6 +440,7 @@ pub fn set_levels(handle: u64, first: u32) -> Option<u32> {
     })
 }
 
+#[inline]
 pub fn wants_reads(handle: u64) -> bool {
     with_mips(|m| match mip_record(m, handle) {
         Ok(r) => kept_check() || !r.changes.back().is_some_and(|c| !c.issued && c.found),
@@ -442,6 +448,7 @@ pub fn wants_reads(handle: u64) -> bool {
     })
 }
 
+#[inline(always)]
 pub fn not_read(len: u64) {
     add(READS_SAVED, 1);
     add(READ_BYTES_SAVED, len);
@@ -475,7 +482,7 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 match r.changes.back_mut().filter(|c| !c.issued) {
                     Some(c) if c.found => {
                         if let (true, Some(name), Some(shape), Some(hosted)) =
-                            (kept_check(), c.name, c.shape.clone(), c.hosted.clone())
+                            (kept_check(), c.name, c.shape.as_ref(), c.hosted.as_ref())
                         {
                             check = Some(Box::new(Check {
                                 name,
@@ -484,8 +491,8 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                                 shifted,
                                 first: c.first,
                                 new: c.new,
-                                shape,
-                                hosted,
+                                shape: Arc::clone(shape),
+                                hosted: Arc::clone(hosted),
                                 expected: c.found_hashes.clone(),
                             }));
                         } else {

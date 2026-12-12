@@ -1,7 +1,11 @@
 use super::*;
 
 impl Host {
-pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut Option<RelayFetch>) {
+    pub(in crate::Graphics::Host) fn relay_land(
+        &self,
+        items: Vec<Late>,
+        fetch: &mut Option<RelayFetch>,
+    ) {
         let _zone = crate::Profiling::zone!("relay: land flights");
         let landing = std::time::Instant::now();
         let _phase = crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::RelayLand);
@@ -14,7 +18,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
                 })
                 .collect();
             if !flights.is_empty() {
-                // SAFETY: a plain query.
+                // SAFETY: plain device status query.
                 if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
                     say_flights(&flights, "landing at the removal", 3, true);
                     let runs: Vec<&HostList> = flights
@@ -46,7 +50,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
                                     }
                                 }
                             }
-                            None => back.push((shadow.clone(), ranges.clone())),
+                            None => back.push((std::sync::Arc::clone(shadow), ranges.clone())),
                         }
                     }
                 }
@@ -125,29 +129,36 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
             written.clear();
             by_copy.clear();
             *lists = 0;
-            let mut ranges = Vec::new();
-            let mut copy_ranges = Vec::new();
             for item in items.iter() {
                 if let Late::Run(flight) = item {
                     *lists += flight.order.len().max(1);
                     for (shadow, r) in &flight.back {
                         let owner = std::sync::Arc::as_ptr(shadow) as usize;
-                        ranges.extend(r.iter().copied());
-                        copy_ranges.extend(r.iter().map(|&(a, b)| (owner, a, b)));
+                        for &(a, b) in r {
+                            if a < b {
+                                written.push((a, b));
+                                by_copy.push((owner, a, b));
+                            }
+                        }
                     }
-                    ranges.extend(flight.backs.iter().copied());
-                    copy_ranges.extend(flight.backs.iter().map(|&(a, b)| (0, a, b)));
+                    for &(a, b) in &flight.backs {
+                        if a < b {
+                            written.push((a, b));
+                            by_copy.push((0, a, b));
+                        }
+                    }
                     for (owner, a, b) in closed_in_line(&flight.closed) {
-                        ranges.push((a, b));
-                        copy_ranges.push((owner, a, b));
+                        if a < b {
+                            written.push((a, b));
+                            by_copy.push((owner, a, b));
+                        }
                     }
                 }
             }
-            join_ranges(written, ranges);
-            join_copy_ranges(by_copy, copy_ranges);
+            join_ranges(written, std::iter::empty());
+            join_copy_ranges(by_copy, std::iter::empty());
             in_air_changed(written, by_copy);
             *settling = false;
-
             *poke = true;
         }
         LINE_MOVED.notify_all();
@@ -173,29 +184,33 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         let Some(work) = work.as_mut() else {
             return;
         };
-        // SAFETY: the mapping of the results, which the compare (it has
-
+        // SAFETY: compare results mapping written by completed GPU pass.
         let differs = unsafe {
-            std::slice::from_raw_parts(work.differs.1 as *const u32, (work.differs.2 / 4) as usize)
+            std::slice::from_raw_parts(work.differs.1 as *const u32, (work.differs.2 >> 2) as usize)
         };
 
         let mut pieces: Vec<(usize, usize, usize, u64)> = Vec::new();
         let mut total = 0u64;
+        let mut checked_pieces = 0u64;
         for (i, r) in plan.ranges.iter().enumerate() {
+            let shadow_ptr = std::sync::Arc::as_ptr(&r.shadow) as usize;
             for p in 0..r.span.pieces {
                 if r.compared && differs[(r.at + p) as usize] == 0 {
                     continue;
                 }
                 let (lo, hi) = r.shadow.card_piece(&r.span, p);
-                if lo < hi && seen.insert((std::sync::Arc::as_ptr(&r.shadow) as usize, lo, hi)) {
+                if lo < hi && seen.insert((shadow_ptr, lo, hi)) {
                     pieces.push((i, lo, hi, total));
                     total += (hi - lo) as u64;
                 }
             }
-            crate::Graphics::Shadow::CARD_STATS[2]
-                .fetch_add(u64::from(r.span.pieces), Ordering::Relaxed);
+            checked_pieces += u64::from(r.span.pieces);
         }
-        let mut written = vec![0usize; plan.ranges.len()];
+        if checked_pieces != 0 {
+            crate::Graphics::Shadow::CARD_STATS[2].fetch_add(checked_pieces, Ordering::Relaxed);
+        }
+
+        let mut total_written = 0u64;
         if !pieces.is_empty() {
             if work.fetched.as_ref().is_none_or(|f| f.2 < total) {
                 let size = total.next_multiple_of(16 << 20);
@@ -210,8 +225,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
             };
             let waiting = std::time::Instant::now();
             let (allocator, list) = &work.fetch;
-            // SAFETY: the list's last run was waited for; live buffers; the
-
+            // SAFETY: fetch list's last run completed; live buffers and valid ranges.
             let ran = unsafe {
                 (|| -> windows::core::Result<()> {
                     allocator.Reset()?;
@@ -259,36 +273,34 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
             }
             let mut title = Vec::new();
             for &(i, lo, hi, at) in &pieces {
-                // SAFETY: the mapping of the fetched bytes, `total` of
-
+                // SAFETY: mapped readback slice `[at, at + (hi - lo))`.
                 let gpu = unsafe {
                     std::slice::from_raw_parts((*data + at as usize) as *const u8, hi - lo)
                 };
-                let merged = plan.ranges[i].shadow.card_merge(lo, gpu, &mut title);
-                written[i] += merged;
+                total_written += plan.ranges[i].shadow.card_merge(lo, gpu, &mut title) as u64;
             }
         }
-        for (r, written) in plan.ranges.iter().zip(written) {
-            COPY_BACK[1].fetch_add(written as u64, Ordering::Relaxed);
-            let (from, to) = r.declared;
-            let _ = (from, to);
+        if total_written != 0 {
+            COPY_BACK[1].fetch_add(total_written, Ordering::Relaxed);
         }
     }
 
+    #[inline]
     pub(crate) fn execute(&self, runs: &[&HostList]) {
         let _ = self.submit(runs, false, false, crate::Graphics::Queues::GRAPHICS, [0; 2]);
     }
 
     pub(in crate::Graphics::Host) fn order(&self, queue: usize, value: u64, why: usize) -> bool {
         let mut waited = self.waited.lock().unwrap_or_else(|e| e.into_inner());
-        // SAFETY: a plain query.
+        // SAFETY: plain fence query.
         if value <= waited[queue]
-            || unsafe { self.fences[crate::Graphics::Queues::other(queue)].GetCompletedValue() } >= value
+            || unsafe {
+                self.fences[crate::Graphics::Queues::other(queue)].GetCompletedValue()
+            } >= value
         {
             return false;
         }
-        // SAFETY: our queue and the other queue's fence, at a value whose
-
+        // SAFETY: our queue waiting on the other queue's fence.
         if let Err(e) = unsafe {
             self.queues[queue].Wait(&self.fences[crate::Graphics::Queues::other(queue)], value)
         } {
@@ -312,7 +324,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
 
     pub(crate) fn queue_clock(&self, queue: usize) -> Option<(u64, u64)> {
         let (mut card, mut ours) = (0, 0);
-        // SAFETY: plain queries of our queue.
+        // SAFETY: plain queries on our command queue.
         unsafe {
             self.queues[queue]
                 .GetClockCalibration(&mut card, &mut ours)
@@ -321,15 +333,21 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         }
     }
 
-    pub(in crate::Graphics::Host) fn signal(&self, submitted: &mut [u64; 2], queue: usize) -> windows::core::Result<u64> {
+    #[inline]
+    pub(in crate::Graphics::Host) fn signal(
+        &self,
+        submitted: &mut [u64; 2],
+        queue: usize,
+    ) -> windows::core::Result<u64> {
         submitted[queue] += 1;
         let value = submitted[queue];
-        // SAFETY: our queue and its fence.
+        // SAFETY: our command queue and its fence.
         unsafe { self.queues[queue].Signal(&self.fences[queue], value) }?;
         self.signalled[queue].store(value, Ordering::Release);
         Ok(value)
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn send_lists(
         &self,
         submitted: &mut [u64; 2],
@@ -338,7 +356,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
     ) -> windows::core::Result<u64> {
         if !lists.is_empty() {
             crate::Graphics::CardZones::sending(self, queue);
-            // SAFETY: closed lists and our queue.
+            // SAFETY: closed lists submitted to our queue.
             unsafe { self.queues[queue].ExecuteCommandLists(lists) };
         }
         crate::Graphics::Queues::sent(queue, false);
@@ -356,7 +374,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         let mut start = 0;
         for &end in ends {
             crate::Graphics::CardZones::sending(self, queue);
-            // SAFETY: closed lists and our queue.
+            // SAFETY: closed lists submitted to our queue.
             unsafe { self.queues[queue].ExecuteCommandLists(&lists[start..end]) };
             marks.push(self.signal(submitted, queue)?);
             crate::Graphics::Queues::marked(queue);
@@ -373,14 +391,17 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         f: impl FnOnce(&[(u64, Option<&Touch>)], u64) -> R,
     ) -> Option<R> {
         let latest = self.signalled[of].load(Ordering::Acquire);
-        let waited =
-            self.waited.lock().unwrap_or_else(|e| e.into_inner())[crate::Graphics::Queues::other(of)];
-        // SAFETY: a plain query.
+        if latest <= floor {
+            return None;
+        }
+        // SAFETY: plain fence query.
         let done = unsafe { self.fences[of].GetCompletedValue() };
         let floor = floor.max(done);
         if latest <= floor {
             return None;
         }
+        let waited = self.waited.lock().unwrap_or_else(|e| e.into_inner())
+            [crate::Graphics::Queues::other(of)];
         let line = line();
         let flights: Vec<(u64, Option<&Touch>)> = line
             .line
@@ -398,12 +419,27 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         Some(f(&flights, waited))
     }
 
-    pub(in crate::Graphics::Host) fn graphics_send(&self, kind: usize, touches: impl Fn(&Touch) -> bool) {
+    pub(in crate::Graphics::Host) fn graphics_send(
+        &self,
+        kind: usize,
+        touches: impl Fn(&Touch) -> bool,
+    ) {
         self.sends_made.store(true, Ordering::Relaxed);
         let decided = self.flights(crate::Graphics::Queues::COMPUTE, 0, |flights, waited| {
-            let live: Vec<_> = flights.iter().filter(|f| f.0 > waited).collect();
-            let latest = live.last()?.0;
-            Some((latest, live.iter().any(|(_, t)| t.is_none_or(&touches))))
+            let mut latest = 0u64;
+            let mut any = false;
+            let mut named = false;
+            for &(fence, t) in flights {
+                if fence <= waited {
+                    continue;
+                }
+                any = true;
+                latest = fence;
+                if !named && t.is_none_or(&touches) {
+                    named = true;
+                }
+            }
+            any.then_some((latest, named))
         });
         if let Some(Some((latest, named))) = decided {
             let why = if named {
@@ -417,8 +453,12 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn sends_signal(&self, submitted: &mut [u64; 2], late: bool) {
-        if !self.sends_made.swap(false, Ordering::Relaxed) || !late {
+        if !late
+            || !self.sends_made.load(Ordering::Relaxed)
+            || !self.sends_made.swap(false, Ordering::Relaxed)
+        {
             return;
         }
         match self.signal(submitted, crate::Graphics::Queues::GRAPHICS) {
@@ -429,21 +469,24 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         }
     }
 
+    #[inline]
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
         if unmaps {
             self.graphics_send(crate::Graphics::Queues::SEND_TILES, |_| false);
         } else {
             self.sends_made.store(true, Ordering::Relaxed);
         }
-        crate::Graphics::SubmitZones::host(|| send(&self.queues[crate::Graphics::Queues::GRAPHICS]));
+        crate::Graphics::SubmitZones::host(|| {
+            send(&self.queues[crate::Graphics::Queues::GRAPHICS])
+        });
     }
 
     pub(crate) fn geometry_tiles_sent(&self) {
         let value = self.tiles_sent.load(Ordering::Relaxed) + 1;
-        // SAFETY: our queue and a fence of ours.
-        if let Err(e) =
-            unsafe { self.queues[crate::Graphics::Queues::GRAPHICS].Signal(&self.tiles_fence, value) }
-        {
+        // SAFETY: our graphics queue and tiles fence.
+        if let Err(e) = unsafe {
+            self.queues[crate::Graphics::Queues::GRAPHICS].Signal(&self.tiles_fence, value)
+        } {
             fail(format_args!(
                 "the tile mappings' fence could not be signalled on the graphics queue ({e})"
             ));
@@ -451,18 +494,18 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         self.tiles_sent.store(value, Ordering::Relaxed);
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn copies_behind_tiles(&self) {
         let value = self.tiles_sent.load(Ordering::Relaxed);
         if value <= self.tiles_waited.load(Ordering::Relaxed) {
             return;
         }
         self.tiles_waited.store(value, Ordering::Relaxed);
-        // SAFETY: a plain query.
+        // SAFETY: plain fence query.
         if unsafe { self.tiles_fence.GetCompletedValue() } >= value {
             return;
         }
-        // SAFETY: our queue and a fence of ours, at a value whose signal is
-
+        // SAFETY: our copy queue waiting on already-signalled tiles fence.
         if let Err(e) = unsafe { self.copy_queue.Wait(&self.tiles_fence, value) } {
             fail(format_args!(
                 "the copy queue could not be told to wait for the tile mappings ({e})"
@@ -471,6 +514,7 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         crate::Graphics::Pieces::copies_waited();
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn title_ordered(&self, queue: usize, after: [u64; 2]) -> u64 {
         let other = after[crate::Graphics::Queues::other(queue)];
         self.ordered[queue]
@@ -492,7 +536,13 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
         }
     }
 
-    pub(in crate::Graphics::Host) fn compute_lists(&self, c: &Touch, title: u64, floor: u64, setup: bool) {
+    pub(in crate::Graphics::Host) fn compute_lists(
+        &self,
+        c: &Touch,
+        title: u64,
+        floor: u64,
+        setup: bool,
+    ) {
         use crate::Graphics::Queues::{COMPUTE, GRAPHICS};
         let mut need = (title, crate::Graphics::Queues::WHY_TITLE);
         let mut raise = |value: u64, why: usize| {
@@ -526,6 +576,4 @@ pub(in crate::Graphics::Host) fn relay_land(&self, items: Vec<Late>, fetch: &mut
             crate::Graphics::Queues::untold_textures(COMPUTE, found, waited);
         }
     }
-
-    
 }

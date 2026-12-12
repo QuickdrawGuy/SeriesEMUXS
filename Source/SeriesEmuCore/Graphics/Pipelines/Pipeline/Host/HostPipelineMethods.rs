@@ -1,5 +1,19 @@
 use super::*;
 
+#[cold]
+#[inline(never)]
+fn warn_depth_bounds_unsupported() {
+    static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if SEEN.load(std::sync::atomic::Ordering::Relaxed) < 4
+        && SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4
+    {
+        tracing::warn!(
+            "depth bounds test: a pipeline enables it and the host GPU does not support it, its draws pass \
+             at every depth"
+        );
+    }
+}
+
 impl HostPipeline {
     #[allow(dead_code)]
     pub(crate) fn new(
@@ -37,9 +51,16 @@ impl HostPipeline {
     ) -> (Option<HostPipeline>, bool) {
         let _zone = crate::Profiling::zone!("host pipeline", "{shaders:?}");
 
-        if !preload_drop && !super::super::Blobs::is_warming() {
-            super::super::Blobs::label(format!("{shaders:?}"));
-        }
+        let label: Option<std::sync::Arc<str>> = if !preload_drop {
+            let formatted: std::sync::Arc<str> = std::sync::Arc::from(format!("{shaders:?}"));
+            if !super::super::Blobs::is_warming() {
+                super::super::Blobs::label(formatted.to_string());
+            }
+            Some(formatted)
+        } else {
+            None
+        };
+
         let find = |stage| shaders.iter().find(|s| s.stage == stage);
         let compute = match shaders {
             [cs] if cs.stage == "compute" => Some(cs),
@@ -66,32 +87,39 @@ impl HostPipeline {
             );
         }
 
-        let quad_stage = match (quad, find("pixel"), mesh.or(find("vertex"))) {
+        let pixel = find("pixel");
+        let vertex = if mesh.is_some() { None } else { find("vertex") };
+        let quad_stage = match (quad, pixel, mesh.or(vertex)) {
             (true, None, Some(first)) => match super::super::quad_mask_stage(first) {
                 Some(s) => Some(s),
                 None => return (None, false),
             },
             _ => None,
         };
-        let stage_refs: Vec<(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)> =
-            if let Some(cs) = compute {
-                vec![(cs, D3D12_SHADER_VISIBILITY_ALL, false)]
-            } else {
-                let first = match (mesh, find("vertex")) {
-                    (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, false),
-                    (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, false),
-                    (None, None) => return (refuse("no vertex or mesh shader", shaders), false),
-                };
-                let mut v = Vec::with_capacity(2);
-                v.push(first);
-                if let Some(ps) = find("pixel") {
-                    v.push((ps, D3D12_SHADER_VISIBILITY_PIXEL, quad));
-                }
-                if let Some(ps) = quad_stage.as_ref() {
-                    v.push((ps, D3D12_SHADER_VISIBILITY_PIXEL, false));
-                }
-                v
+
+        let mut stage_refs: [Option<(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool)>; 2] =
+            [None, None];
+        let stage_count = if let Some(cs) = compute {
+            stage_refs[0] = Some((cs, D3D12_SHADER_VISIBILITY_ALL, false));
+            1
+        } else {
+            let first = match (mesh, vertex) {
+                (Some(ms), _) => (ms, D3D12_SHADER_VISIBILITY_MESH, false),
+                (None, Some(vs)) => (vs, D3D12_SHADER_VISIBILITY_VERTEX, false),
+                (None, None) => return (refuse("no vertex or mesh shader", shaders), false),
             };
+            stage_refs[0] = Some(first);
+            if let Some(ps) = pixel {
+                stage_refs[1] = Some((ps, D3D12_SHADER_VISIBILITY_PIXEL, quad));
+                2
+            } else if let Some(ps) = quad_stage.as_ref() {
+                stage_refs[1] = Some((ps, D3D12_SHADER_VISIBILITY_PIXEL, false));
+                2
+            } else {
+                1
+            }
+        };
+
         let Some(host) = host() else {
             return (None, false);
         };
@@ -104,6 +132,8 @@ impl HostPipeline {
                 false,
             );
         }
+
+        #[inline]
         fn translation(s: &Shader, quad: bool) -> Option<&Translated> {
             if quad {
                 s.quad_translated()
@@ -111,9 +141,10 @@ impl HostPipeline {
                 s.translated()
             }
         }
+
         let mut stages: Vec<(&Arc<Shader>, D3D12_SHADER_VISIBILITY, bool, &Translated)> =
-            Vec::with_capacity(stage_refs.len());
-        for (s, vis, q) in stage_refs {
+            Vec::with_capacity(stage_count);
+        for (s, vis, q) in stage_refs[..stage_count].iter().flatten().copied() {
             let Some(t) = translation(s, q) else {
                 return (None, false);
             };
@@ -141,10 +172,11 @@ impl HostPipeline {
                     }
                 })
         };
+
         if compute.is_some() {
             let c0 = code(0);
             let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                // SAFETY: a borrowed pointer the description never releases.
+                // SAFETY: borrowed root signature pointer never released by `desc`.
                 pRootSignature: unsafe { std::mem::transmute_copy(&root) },
                 CS: c0,
                 ..Default::default()
@@ -152,20 +184,15 @@ impl HostPipeline {
             let name = super::super::Blobs::name("compute", &root_blob, &[code_slice(&c0)], "");
 
             tracing::trace!(?shaders, "host pipeline: creating");
-            let made = super::super::Blobs::pipeline(
-                &name,
-                "compute",
-                // SAFETY: the description points at live data; the cached
-                |cached| {
-                    create_pso_with_oom_retry(cached.is_some(), || unsafe {
-                        host.device.CreateComputePipelineState(&*with_cached(
-                            &desc,
-                            cached,
-                            |d, c| d.CachedPSO = c,
-                        ))
-                    })
-                },
-            );
+            let made = super::super::Blobs::pipeline(&name, "compute", |cached| {
+                create_pso_with_oom_retry(cached.is_some(), || unsafe {
+                    host.device.CreateComputePipelineState(&*with_cached(
+                        &desc,
+                        cached,
+                        |d, c| d.CachedPSO = c,
+                    ))
+                })
+            });
             let pso = match made {
                 Ok(pso) => pso,
                 Err(_) if super::super::Blobs::passed_over() => {
@@ -188,7 +215,8 @@ impl HostPipeline {
                 return (None, true);
             }
             tracing::trace!(?shaders, "host pipeline: made");
-            crate::Graphics::Host::name(&pso, || format!("{shaders:?}"));
+            let pipeline_name = label.unwrap_or_else(|| std::sync::Arc::from(format!("{shaders:?}")));
+            crate::Graphics::Host::name(&pso, || pipeline_name.to_string());
             let bound = build_stages(&stages, &bindings);
             return (
                 Some(HostPipeline {
@@ -197,7 +225,7 @@ impl HostPipeline {
                     pso,
                     root,
                     stages: bound,
-                    name: std::sync::Arc::from(format!("{shaders:?}")),
+                    name: pipeline_name,
                     slots: 0,
                     inputs: Vec::new(),
                     rects: false,
@@ -211,6 +239,7 @@ impl HostPipeline {
                 true,
             );
         }
+
         let Some(g) = g else {
             return (
                 refuse("graphics state not kept (plain description)", shaders),
@@ -221,13 +250,7 @@ impl HostPipeline {
             if host.depth_bounds() {
                 true
             } else {
-                static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                if SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 4 {
-                    tracing::warn!(
-                        "depth bounds test: a pipeline enables it and the host GPU does not support it, its draws pass \
-                         at every depth"
-                    );
-                }
+                warn_depth_bounds_unsupported();
                 false
             }
         } else {
@@ -240,6 +263,7 @@ impl HostPipeline {
         } else {
             std::borrow::Cow::Borrowed(g.describe_str())
         };
+
         if mesh.is_some() {
             let (c0, c1) = (code(0), code(1));
             let name = super::super::Blobs::name(
@@ -253,7 +277,6 @@ impl HostPipeline {
             let pso = match mesh_pipeline(host, &root, c0, c1, g, sample_mask, depth_bounds, &name)
             {
                 Ok(pso) => pso,
-
                 Err(_) if super::super::Blobs::passed_over() => {
                     if let Some(pk) = pending_key {
                         super::super::Blobs::note_warm_map(pk, &name);
@@ -274,7 +297,8 @@ impl HostPipeline {
                 return (None, true);
             }
             tracing::trace!(?shaders, "host mesh pipeline: made");
-            crate::Graphics::Host::name(&pso, || format!("{shaders:?}"));
+            let pipeline_name = label.unwrap_or_else(|| std::sync::Arc::from(format!("{shaders:?}")));
+            crate::Graphics::Host::name(&pso, || pipeline_name.to_string());
             let bound = build_stages(&stages, &bindings);
             return (
                 Some(HostPipeline {
@@ -283,7 +307,7 @@ impl HostPipeline {
                     pso,
                     root,
                     stages: bound,
-                    name: std::sync::Arc::from(format!("{shaders:?}")),
+                    name: pipeline_name,
                     slots: 0,
                     inputs: Vec::new(),
                     rects: false,
@@ -306,7 +330,7 @@ impl HostPipeline {
         };
         let (c0, c1) = (code(0), code(1));
         let mut desc = D3D12_GRAPHICS_PIPELINE_STATE_DESC {
-            // SAFETY: a borrowed pointer the description never releases.
+            // SAFETY: borrowed root signature pointer never released by `desc`.
             pRootSignature: unsafe { std::mem::transmute_copy(&root) },
             VS: c0,
             PS: c1,
@@ -327,7 +351,6 @@ impl HostPipeline {
                 NumElements: g.inputs.len() as u32,
             },
             IBStripCutValue: g.strip_cut,
-
             PrimitiveTopologyType: match g.topology.0 {
                 RECTANGLES | QUADS => D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE,
                 _ => g.topology,
@@ -357,20 +380,15 @@ impl HostPipeline {
             if depth_bounds {
                 return graphics_depth_bounds_pipeline(host, &root, desc, g.depth1(), name);
             }
-            super::super::Blobs::pipeline(
-                name,
-                "graphics",
-                // SAFETY: the description points at live data; the cached
-                |cached| {
-                    create_pso_with_oom_retry(cached.is_some(), || unsafe {
-                        host.device.CreateGraphicsPipelineState(&*with_cached(
-                            desc,
-                            cached,
-                            |d, c| d.CachedPSO = c,
-                        ))
-                    })
-                },
-            )
+            super::super::Blobs::pipeline(name, "graphics", |cached| {
+                create_pso_with_oom_retry(cached.is_some(), || unsafe {
+                    host.device.CreateGraphicsPipelineState(&*with_cached(
+                        desc,
+                        cached,
+                        |d, c| d.CachedPSO = c,
+                    ))
+                })
+            })
         };
 
         tracing::trace!(?shaders, "host pipeline: creating");
@@ -415,7 +433,8 @@ impl HostPipeline {
             return (None, true);
         }
         tracing::trace!(?shaders, "host pipeline: made");
-        crate::Graphics::Host::name(&pso, || format!("{shaders:?}"));
+        let pipeline_name = label.unwrap_or_else(|| std::sync::Arc::from(format!("{shaders:?}")));
+        crate::Graphics::Host::name(&pso, || pipeline_name.to_string());
         tracing::trace!(
             ?shaders,
             depth = ?g.depth,
@@ -434,7 +453,7 @@ impl HostPipeline {
                 pso,
                 root,
                 stages: bound,
-                name: std::sync::Arc::from(format!("{shaders:?}")),
+                name: pipeline_name,
                 slots: g.slots(),
                 inputs: g.elements(),
                 rects: rect_gs.is_some(),
@@ -455,7 +474,10 @@ impl HostPipeline {
     }
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline::Host) fn cached_pso(cached: Option<&[u8]>) -> D3D12_CACHED_PIPELINE_STATE {
+#[inline(always)]
+pub(in crate::Graphics::Pipelines::Pipeline::Host) fn cached_pso(
+    cached: Option<&[u8]>,
+) -> D3D12_CACHED_PIPELINE_STATE {
     cached.map_or(D3D12_CACHED_PIPELINE_STATE::default(), |bytes| {
         D3D12_CACHED_PIPELINE_STATE {
             pCachedBlob: bytes.as_ptr().cast(),
@@ -464,19 +486,23 @@ pub(in crate::Graphics::Pipelines::Pipeline::Host) fn cached_pso(cached: Option<
     })
 }
 
+#[inline(always)]
 pub(in crate::Graphics::Pipelines::Pipeline::Host) fn with_cached<D>(
     desc: &D,
     cached: Option<&[u8]>,
     set: impl FnOnce(&mut D, D3D12_CACHED_PIPELINE_STATE),
 ) -> std::mem::ManuallyDrop<D> {
-    // SAFETY: a plain description; the copy is never dropped (above).
+    // SAFETY: plain POD description; `ManuallyDrop` prevents double-dropping borrowed pointers.
     let mut copy = std::mem::ManuallyDrop::new(unsafe { std::ptr::read(desc) });
     set(&mut copy, cached_pso(cached));
     copy
 }
 
 #[repr(C, align(8))]
-pub(in crate::Graphics::Pipelines::Pipeline::Host) struct Sub<T>(pub(in crate::Graphics::Pipelines::Pipeline::Host) D3D12_PIPELINE_STATE_SUBOBJECT_TYPE, pub(in crate::Graphics::Pipelines::Pipeline::Host) T);
+pub(in crate::Graphics::Pipelines::Pipeline::Host) struct Sub<T>(
+    pub(in crate::Graphics::Pipelines::Pipeline::Host) D3D12_PIPELINE_STATE_SUBOBJECT_TYPE,
+    pub(in crate::Graphics::Pipelines::Pipeline::Host) T,
+);
 
 pub(in crate::Graphics::Pipelines::Pipeline::Host) fn stream_pipeline<S>(
     host: &crate::Graphics::Host::Host,
@@ -498,11 +524,11 @@ pub(in crate::Graphics::Pipelines::Pipeline::Host) fn stream_pipeline<S>(
         .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_NOINTERFACE))?;
     super::super::Blobs::pipeline(name, kind, |cached| {
         create_pso_with_oom_retry(cached.is_some(), || match cached {
-            // SAFETY: the stream holds whole subobjects pointing at live data.
+            // SAFETY: stream holds valid subobjects pointing at live data.
             None => unsafe { device.CreatePipelineState(&desc) },
             Some(_) => {
                 let mut with = Cached {
-                    // SAFETY: subobjects of plain data and borrowed
+                    // SAFETY: plain POD subobjects; `ManuallyDrop` avoids double-drop.
                     stream: std::mem::ManuallyDrop::new(unsafe { std::ptr::read(&*stream) }),
                     cached: Sub(
                         D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_CACHED_PSO,
@@ -513,7 +539,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Host) fn stream_pipeline<S>(
                     SizeInBytes: size_of::<Cached<S>>(),
                     pPipelineStateSubobjectStream: std::ptr::from_mut(&mut with).cast(),
                 };
-                // SAFETY: as above; the cached blob outlives the call.
+                // SAFETY: `with` and `cached` outlive `CreatePipelineState`.
                 unsafe { device.CreatePipelineState(&desc) }
             }
         })

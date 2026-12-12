@@ -76,7 +76,20 @@ const NONE: u8 = u8::MAX;
 /// The mode asked for and the frame-limit interval given to Reflex (none: no
 /// frame-rate limit of Reflex's own).
 fn wanted_effective() -> (u8, u32) {
+    if launcher_off() && crate::Graphics::DlssFrameGen::asked() == 0 {
+        return (Mode::Off as u8, 0);
+    }
     (WANTED.load(Relaxed), 0)
+}
+
+/// Reflex turned off in the launcher. Frame generation needs Reflex, so while it is
+/// asked for the in-game mode stands.
+fn launcher_off() -> bool {
+    static OFF: OnceLock<bool> = OnceLock::new();
+    *OFF.get_or_init(|| {
+        crate::System::LaunchOptions::Get(crate::System::LaunchOptions::LaunchOption::Reflex)
+            .is_some_and(|v| v.trim() == "0")
+    })
 }
 
 pub fn set(mode: Mode) {

@@ -72,6 +72,8 @@ pub(crate) struct LaunchConfig {
     pub(in crate::Launcher) graphics_profile: u8,
     /// Frames drawn per second at most: 0 (no cap), 30 or 60.
     pub(in crate::Launcher) fps_cap: u32,
+    /// NVIDIA Reflex on (default) or off. Frame generation keeps it on.
+    pub(in crate::Launcher) reflex: bool,
 }
 
 impl Default for LaunchConfig {
@@ -88,6 +90,7 @@ impl Default for LaunchConfig {
             mouse_sens: 1.0,
             graphics_profile: 2,
             fps_cap: 0,
+            reflex: true,
         }
     }
 }
@@ -380,6 +383,7 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
         LaunchOption::FpsCap,
         if matches!(cfg.fps_cap, 30 | 60) { cfg.fps_cap } else { 0 }.to_string(),
     );
+    add(LaunchOption::Reflex, if cfg.reflex { "1" } else { "0" }.into());
     add(
         LaunchOption::MouseSensitivity,
         format!("{:.2}", cfg.mouse_sens.clamp(0.2, 3.0)),

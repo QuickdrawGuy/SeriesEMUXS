@@ -1,52 +1,59 @@
 use super::*;
 
 pub(crate) fn detach(lists: &[This]) -> (Vec<Detached>, Vec<usize>) {
-    let mut taken: Vec<Detached> = Vec::new();
+    let mut taken: Vec<Detached> = Vec::with_capacity(lists.len());
+    let mut order: Vec<usize> = Vec::with_capacity(lists.len());
+    let mut seen: Vec<(This, usize, usize)> = if lists.len() > 1 {
+        Vec::with_capacity(lists.len())
+    } else {
+        Vec::new()
+    };
 
-    let mut seen: Vec<(This, Vec<usize>)> = Vec::new();
-    let mut order = Vec::new();
     for &this in lists {
         if this.is_null() {
             continue;
         }
-        if let Some((_, places)) = seen.iter().find(|(t, _)| *t == this) {
-            order.extend_from_slice(places);
+        if lists.len() > 1
+            && let Some(&(_, start, len)) = seen.iter().find(|&&(t, _, _)| t == this)
+        {
+            order.extend(start..start + len);
             continue;
         }
         let Some(fresh) = spare_list() else {
             continue;
         };
-        // SAFETY: one of our lists, closed and submitted: nothing records
-
+        // SAFETY: one of our command lists, closed and submitted.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
         let Some(host) = list.host.replace(fresh) else {
             continue;
         };
         taking(list, list.earlier.first().map_or(&host, |part| &part.host));
         let earlier = std::mem::take(&mut list.earlier);
-        let uploads = std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
+        let uploads =
+            std::mem::take(&mut *list.uploads.lock().unwrap_or_else(|e| e.into_inner()));
         let spare = spare_state();
         let state = std::mem::replace(
             &mut *list.state.lock().unwrap_or_else(|e| e.into_inner()),
             spare,
         );
-        let mut places = Vec::with_capacity(earlier.len() + 1);
+        let start = taken.len();
         for part in earlier {
-            places.push(taken.len());
+            order.push(taken.len());
             taken.push(Detached {
                 host: part.host,
                 _uploads: Vec::new(),
                 _state: None,
             });
         }
-        places.push(taken.len());
+        order.push(taken.len());
         taken.push(Detached {
             host,
             _uploads: uploads,
             _state: Some(state),
         });
-        order.extend_from_slice(&places);
-        seen.push((this, places));
+        if lists.len() > 1 {
+            seen.push((this, start, taken.len() - start));
+        }
     }
     (taken, order)
 }
@@ -93,7 +100,7 @@ pub(crate) extern "system" fn create_list_x(
     iid: *const Iid,
     out: *mut This,
 ) -> HRESULT {
-    // SAFETY: the title passes a description (null is tolerated).
+    // SAFETY: caller passes an optional `ListDesc` pointer.
     let Some(desc) = (unsafe { desc.as_ref() }) else {
         return E_INVALIDARG;
     };
@@ -147,7 +154,11 @@ pub(in crate::Graphics::Commands::List) fn new_list(
     ComObjects::hand_out(LIST, list, iid, &LIST_IIDS, out)
 }
 
-pub(in crate::Graphics::Commands::List) extern "system" fn allocator_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
+pub(in crate::Graphics::Commands::List) extern "system" fn allocator_query(
+    this: This,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
     let found = ComObjects::is(iid, &ALLOCATOR_IIDS).then_some(this);
     ComObjects::answer(ALLOCATOR, iid, found, out)
 }
@@ -160,7 +171,11 @@ pub(in crate::Graphics::Commands::List) extern "system" fn allocator_reset(_: Th
     S_OK
 }
 
-pub(in crate::Graphics::Commands::List) extern "system" fn list_query(this: This, iid: *const Iid, out: *mut This) -> HRESULT {
+pub(in crate::Graphics::Commands::List) extern "system" fn list_query(
+    this: This,
+    iid: *const Iid,
+    out: *mut This,
+) -> HRESULT {
     ComObjects::answer(LIST, iid, ComObjects::is(iid, &LIST_IIDS).then_some(this), out)
 }
 
@@ -169,7 +184,7 @@ pub(in crate::Graphics::Commands::List) extern "system" fn list_release(this: Th
 }
 
 pub(in crate::Graphics::Commands::List) extern "system" fn list_type(this: This) -> u32 {
-    // SAFETY: `this` is one of our lists.
+    // SAFETY: `this` is one of our command lists.
     unsafe { (*this.cast::<List>()).kind }
 }
 
@@ -181,20 +196,23 @@ pub(in crate::Graphics::Commands::List) extern "system" fn close(this: This) -> 
     S_OK
 }
 
-pub(in crate::Graphics::Commands::List) extern "system" fn reset(this: This, allocator: This, pipeline: This) -> HRESULT {
+pub(in crate::Graphics::Commands::List) extern "system" fn reset(
+    this: This,
+    allocator: This,
+    pipeline: This,
+) -> HRESULT {
     if allocator.is_null() {
         return E_INVALIDARG;
     }
     crate::Profiling::title_thread_name("title: records lists");
     let _zone = crate::Profiling::zone!("list: reset");
 
-    // SAFETY: the title passes one of our lists.
+    // SAFETY: title passes one of our command lists.
     let uploads = unsafe { &(*this.cast::<List>()).uploads };
     uploads.lock().unwrap_or_else(|e| e.into_inner()).clear();
 
     {
-        // SAFETY: the title passes one of our lists, and neither records
-
+        // SAFETY: title passes one of our command lists with exclusive recording access.
         let list = unsafe { &mut *this.cast_mut().cast::<List>() };
         list.earlier.clear();
         list.gate.clear();
@@ -222,7 +240,11 @@ pub(crate) struct Barrier {
     pub(in crate::Graphics::Commands::List) last: u64,
 }
 
-pub(in crate::Graphics::Commands::List) fn host_barrier(list: &crate::Graphics::Host::HostList, b: &Barrier) -> Option<Barrier> {
+#[inline]
+pub(in crate::Graphics::Commands::List) fn host_barrier(
+    list: &crate::Graphics::Host::HostList,
+    b: &Barrier,
+) -> Option<Barrier> {
     use windows::core::Interface;
 
     let host = |r: This| -> Option<This> {
@@ -236,7 +258,7 @@ pub(in crate::Graphics::Commands::List) fn host_barrier(list: &crate::Graphics::
     match b.kind {
         0 => {
             const BEGIN_ONLY: u32 = 1;
-            if b.flags & BEGIN_ONLY != 0 {
+            if (b.flags & BEGIN_ONLY) != 0 {
                 return None;
             }
             if crate::Graphics::Resource::host_side(b.first).is_some() {
@@ -287,43 +309,79 @@ pub(in crate::Graphics::Commands::List) const UAV_BARRIER: Barrier = Barrier {
     last: 0,
 };
 
-pub(in crate::Graphics::Commands::List) extern "system" fn barrier(this: This, count: u32, barriers: *const Barrier) -> u32 {
+pub(in crate::Graphics::Commands::List) extern "system" fn barrier(
+    this: This,
+    count: u32,
+    barriers: *const Barrier,
+) -> u32 {
     let _zone = crate::Profiling::zone_fine!("list: barrier");
     if let Some(list) = host_list(this)
         && !barriers.is_null()
+        && count > 0
     {
-        // SAFETY: the title passes `count` barriers.
+        // SAFETY: title passes `count` valid `Barrier` entries.
         let barriers = unsafe { std::slice::from_raw_parts(barriers, count as usize) };
-        let mut host: Vec<Barrier> = barriers
-            .iter()
-            .filter_map(|b| host_barrier(list, b))
-            .collect();
+        const INLINE: usize = 16;
+        let mut stack = [UAV_BARRIER; INLINE];
+        let mut stack_len = 0usize;
+        let mut heap: Vec<Barrier> = Vec::new();
+        let mut need_uav = false;
 
-        if barriers.iter().any(|b| {
-            b.kind != 1
+        let push_barrier = |b: Barrier,
+                            stack: &mut [Barrier; INLINE],
+                            stack_len: &mut usize,
+                            heap: &mut Vec<Barrier>| {
+            if heap.is_empty() && *stack_len < INLINE {
+                stack[*stack_len] = b;
+                *stack_len += 1;
+            } else {
+                if heap.is_empty() {
+                    heap.reserve(INLINE * 2);
+                    heap.extend_from_slice(&stack[..*stack_len]);
+                }
+                heap.push(b);
+            }
+        };
+
+        for b in barriers {
+            if !need_uav
+                && b.kind != 1
                 && !b.first.is_null()
                 && crate::Graphics::Resource::buffer_bytes(b.first).is_some()
-        }) {
-            host.push(UAV_BARRIER);
+            {
+                need_uav = true;
+            }
+            if let Some(hb) = host_barrier(list, b) {
+                push_barrier(hb, &mut stack, &mut stack_len, &mut heap);
+            }
         }
-        if !host.is_empty() {
+        if need_uav {
+            push_barrier(UAV_BARRIER, &mut stack, &mut stack_len, &mut heap);
+        }
+
+        let slice: &[Barrier] = if heap.is_empty() {
+            &stack[..stack_len]
+        } else {
+            &heap
+        };
+        if !slice.is_empty() {
             use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
             const _: () = assert!(size_of::<Barrier>() == size_of::<D3D12_RESOURCE_BARRIER>());
-            // SAFETY: the same layout; borrowed resource pointers, never
-
+            // SAFETY: identical layout to `D3D12_RESOURCE_BARRIER` with borrowed pointers.
             let host = unsafe {
                 std::slice::from_raw_parts(
-                    host.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
-                    host.len(),
+                    slice.as_ptr().cast::<D3D12_RESOURCE_BARRIER>(),
+                    slice.len(),
                 )
             };
-            // SAFETY: an open list and live resources.
+            // SAFETY: open command list and live host resources.
             unsafe { list.list.ResourceBarrier(host) };
         }
     }
     0
 }
 
+#[inline]
 pub(crate) fn uses(list: &crate::Graphics::Host::HostList, resource: This, state: u32) {
     if let Some((copy, _)) = crate::Graphics::Resource::host_side(resource) {
         list.uses(resource, &copy, state);
@@ -331,26 +389,41 @@ pub(crate) fn uses(list: &crate::Graphics::Host::HostList, resource: This, state
 }
 
 pub(in crate::Graphics::Commands::List) const COPY_DEST: u32 = 0x400;
-
 pub(in crate::Graphics::Commands::List) const COPY_SOURCE: u32 = 0x800;
 
-pub(in crate::Graphics::Commands::List) fn buffer_range(buffer: This, offset: u64, len: u64) -> Option<*mut u8> {
+#[cold]
+#[inline(never)]
+fn warn_buffer_range_oob(offset: u64, len: u64, size: u64) {
+    tracing::warn!(
+        offset,
+        len,
+        size,
+        "copies: a range reaches outside its buffer"
+    );
+}
+
+#[inline]
+pub(in crate::Graphics::Commands::List) fn buffer_range(
+    buffer: This,
+    offset: u64,
+    len: u64,
+) -> Option<*mut u8> {
     let (data, size) = crate::Graphics::Resource::buffer_bytes(buffer)?;
     let end = offset.checked_add(len)?;
     if end > size {
-        tracing::warn!(
-            offset,
-            len,
-            size,
-            "copies: a range reaches outside its buffer"
-        );
+        warn_buffer_range_oob(offset, len, size);
         return None;
     }
-    // SAFETY: inside the buffer, checked above.
+    // SAFETY: validated within buffer bounds.
     Some(unsafe { data.add(offset as usize) })
 }
 
-pub(in crate::Graphics::Commands::List) fn copy_owned(list: &crate::Graphics::Host::HostList, dst: u64, src: u64, len: u64) -> bool {
+pub(in crate::Graphics::Commands::List) fn copy_owned(
+    list: &crate::Graphics::Host::HostList,
+    dst: u64,
+    src: u64,
+    len: u64,
+) -> bool {
     let n = len as usize;
 
     crate::Graphics::BufferObjects::destination(dst as usize, n);
@@ -366,7 +439,11 @@ pub(in crate::Graphics::Commands::List) fn copy_owned(list: &crate::Graphics::Ho
             && (crate::Graphics::Regions::touches_taken(dst as usize, n)
                 || crate::Graphics::Regions::touches_taken(src as usize, n))
         {
-            crate::Graphics::Regions::refused(crate::Graphics::Regions::Refused::CopyPart, dst as usize, n);
+            crate::Graphics::Regions::refused(
+                crate::Graphics::Regions::Refused::CopyPart,
+                dst as usize,
+                n,
+            );
         }
         return false;
     }
@@ -378,14 +455,22 @@ pub(in crate::Graphics::Commands::List) fn copy_owned(list: &crate::Graphics::Ho
         if !owned_side {
             return false;
         }
-        crate::Graphics::Regions::refused(crate::Graphics::Regions::Refused::Copy, dst as usize, n);
+        crate::Graphics::Regions::refused(
+            crate::Graphics::Regions::Refused::Copy,
+            dst as usize,
+            n,
+        );
         return true;
     };
     if from.left(src) < len || to.left(dst) < len {
         if !owned_side {
             return false;
         }
-        crate::Graphics::Regions::refused(crate::Graphics::Regions::Refused::Copy, dst as usize, n);
+        crate::Graphics::Regions::refused(
+            crate::Graphics::Regions::Refused::Copy,
+            dst as usize,
+            n,
+        );
         return true;
     }
     from.refresh(
@@ -403,15 +488,18 @@ pub(in crate::Graphics::Commands::List) fn copy_owned(list: &crate::Graphics::Ho
     to.gpu_writes(list, dst, len);
     let (at, into) = (from.offset(src), to.offset(dst));
     crate::Graphics::Barriers::wait(list, crate::Graphics::Barriers::Wait::CopyBefore);
-    // SAFETY: an open list; the ranges lie in the live buffers (checked
-
+    // SAFETY: open command list and validated buffer ranges.
     unsafe {
         if std::sync::Arc::ptr_eq(&from, &to) {
             use windows::Win32::Graphics::Direct3D12::{
                 D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE,
             };
             let Some(through) = host.uav_buffer(crate::Graphics::HostMemory::Pool::Bind, len) else {
-                crate::Graphics::Regions::refused(crate::Graphics::Regions::Refused::Copy, dst as usize, n);
+                crate::Graphics::Regions::refused(
+                    crate::Graphics::Regions::Refused::Copy,
+                    dst as usize,
+                    n,
+                );
                 return true;
             };
             list.list
@@ -458,17 +546,32 @@ pub(in crate::Graphics::Commands::List) extern "system" fn copy_buffer_region(
     }
 }
 
-pub(in crate::Graphics::Commands::List) fn unlike(dst: This, src: This) -> bool {
-    let unlike = crate::Graphics::Resource::stands_in(dst) != crate::Graphics::Resource::stands_in(src);
-    if unlike {
-        static ONCE: std::sync::Once = std::sync::Once::new();
+#[cold]
+#[inline(never)]
+fn warn_unlike_copy(dst: This, src: This) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if !ONCE.is_completed() {
         ONCE.call_once(|| {
-            tracing::warn!(?dst, ?src, "copies: a copy between a stand-in target and title-format texels skipped (said once)")
+            tracing::warn!(
+                ?dst,
+                ?src,
+                "copies: a copy between a stand-in target and title-format texels skipped (said once)"
+            );
         });
+    }
+}
+
+#[inline]
+pub(in crate::Graphics::Commands::List) fn unlike(dst: This, src: This) -> bool {
+    let unlike =
+        crate::Graphics::Resource::stands_in(dst) != crate::Graphics::Resource::stands_in(src);
+    if unlike {
+        warn_unlike_copy(dst, src);
     }
     unlike
 }
 
+#[inline]
 pub(in crate::Graphics::Commands::List) fn title_resource_desc(
     this: This,
 ) -> Option<windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC> {
@@ -480,8 +583,7 @@ pub(in crate::Graphics::Commands::List) fn title_resource_desc(
         return None;
     }
     let mut desc = D3D12_RESOURCE_DESC::default();
-    // SAFETY: `is_resource` verified `this` uses `RESOURCE_FUNCTIONS`, whose
-
+    // SAFETY: `is_resource` verified `this` uses `RESOURCE_FUNCTIONS`, slot 10 is `GetDesc`.
     unsafe {
         let f: extern "system" fn(This, *mut D3D12_RESOURCE_DESC) =
             std::mem::transmute(*(*this).table().add(10));
@@ -490,7 +592,10 @@ pub(in crate::Graphics::Commands::List) fn title_resource_desc(
     Some(desc)
 }
 
-pub(in crate::Graphics::Commands::List) fn title_mip_count(d: &windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC) -> u32 {
+#[inline]
+pub(in crate::Graphics::Commands::List) fn title_mip_count(
+    d: &windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
+) -> u32 {
     use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DIMENSION_TEXTURE3D;
     let depth = if d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D {
         u64::from(d.DepthOrArraySize)
@@ -510,12 +615,19 @@ pub(in crate::Graphics::Commands::List) fn title_mip_count(d: &windows::Win32::G
     }
 }
 
-pub(in crate::Graphics::Commands::List) fn same_extent(title: (u64, u32), level: u32, host: (u64, u32), host_level: u32) -> bool {
+#[inline(always)]
+pub(in crate::Graphics::Commands::List) fn same_extent(
+    title: (u64, u32),
+    level: u32,
+    host: (u64, u32),
+    host_level: u32,
+) -> bool {
     let side = |v: u64, l: u32| (v >> l.min(63)).max(1);
     side(title.0, level) == side(host.0, host_level)
         && side(u64::from(title.1), level) == side(u64::from(host.1), host_level)
 }
 
+#[inline]
 pub(in crate::Graphics::Commands::List) fn host_mip_base(
     title: &windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,
     host: &windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_DESC,

@@ -1,7 +1,7 @@
 use super::*;
 
 impl State {
-#[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::Graphics::Commands::Draw) fn list_entry_inner(
         &mut self,
         list: &HostList,
@@ -16,23 +16,10 @@ impl State {
         kept: Option<(Own, u32)>,
     ) -> Option<Entry> {
         use crate::Graphics::Descriptor::Stage::{self, Found, Got};
-        let count = |_what: usize| {
-        };
-        let (
-            staged_kind,
-            constant_kind,
-            single_kind,
-            null_kind,
-            elsewhere_kind,
-            constant_made_kind,
-        ) = (0, 0, 0, 0, 0, 0);
 
         let kept_as = |own: Own| kept.and_then(|(was, word)| (was == own).then_some(word));
 
-        let as_constants = || {
-        };
         if title.is_none() {
-            count(null_kind);
             crate::Graphics::CpuCost::entry_way(3);
             return Some(Entry {
                 word: host.title_null(),
@@ -41,6 +28,7 @@ impl State {
                 own: Own::None,
             });
         }
+
         if staged_here
             && let Some(r) = &record
             && let Some(q) = Stage::quick(r)
@@ -55,14 +43,11 @@ impl State {
                     Sight::Table
                 });
                 count_view(Sight::Repeat);
-                count(staged_kind);
-                as_constants();
                 crate::Graphics::CpuCost::entry_way(0);
-                let lasts = ready.unwrap_or(Lasts::Counts);
                 return Some(Entry {
                     word: q.index,
                     owed: ready.is_none(),
-                    lasts,
+                    lasts: ready.unwrap_or(Lasts::Counts),
                     own: Own::None,
                 });
             }
@@ -78,8 +63,6 @@ impl State {
             }
         };
 
-        let null_read = |_view: &View| {
-        };
         let view = match record {
             Some(r) if staged_here => match crate::Graphics::CpuCost::timed(
                 crate::Graphics::CpuCost::ENTRY_TAKE,
@@ -87,7 +70,6 @@ impl State {
             ) {
                 Got::Staged(taken) => {
                     crate::Graphics::CpuCost::entry_way(1);
-                    let why = 0;
                     let index = taken.index();
                     let n = Stage::numbered(index);
                     count_view(match (taken.made, taken.found) {
@@ -96,33 +78,29 @@ impl State {
                         (false, Found::Carried) => Sight::Carried,
                         (false, Found::Fallback) => Sight::Fallback,
                     });
-                    match n {
-                        Some(n) if self.seen.named.test(n) => count_view(Sight::Repeat),
-                        _ => {
+                    if let Some(n) = n {
+                        if self.seen.named.test(n) {
+                            count_view(Sight::Repeat);
+                        } else {
                             count_view(Sight::First);
-                            if let Some(n) = n {
-                                self.seen.named.set(n);
-                            }
+                            self.seen.named.set(n);
                         }
+                    } else {
+                        count_view(Sight::First);
                     }
                     let texture = crate::Graphics::Descriptor::Host::is_texture_view(taken.view());
-
-                    if !n.is_some_and(|n| self.seen.ready(list, n, kind, texture).is_some())
+                    let mut ready = n.and_then(|n| self.seen.ready(list, n, kind, texture));
+                    if ready.is_none()
                         && let Some(steady) = after(taken.view(), Some(&taken))
                         && let Some(n) = n
-                        && why == 0
                     {
                         self.seen.made_ready(list, n, steady);
+                        ready = Some(steady.lasts());
                     }
-
-                    let ready = n.and_then(|n| self.seen.ready(list, n, kind, texture));
-                    count(staged_kind);
-                    as_constants();
-                    let lasts = ready.unwrap_or(Lasts::Counts);
                     return Some(Entry {
                         word: index,
                         owed: ready.is_none(),
-                        lasts,
+                        lasts: ready.unwrap_or(Lasts::Counts),
                         own: Own::None,
                     });
                 }
@@ -132,7 +110,6 @@ impl State {
                 }
                 Got::Refused(view) => {
                     crate::Graphics::CpuCost::entry_way(4);
-                    null_read(&view);
                     let index = match kept_as(Own::Refused) {
                         Some(index) => index,
                         None => {
@@ -142,8 +119,6 @@ impl State {
                         }
                     };
                     let steady = after(&view, None);
-                    count(single_kind);
-                    as_constants();
                     return Some(Entry {
                         word: index,
                         owed: steady.is_none(),
@@ -155,17 +130,10 @@ impl State {
             },
             _ => {
                 crate::Graphics::CpuCost::entry_way(2);
-                let view = crate::Graphics::Descriptor::view(handle);
-                if record.is_some()
-                    && view
-                        .as_ref()
-                        .is_some_and(|v| !matches!(v, View::Constant(..)))
-                {
-                    count(elsewhere_kind);
-                }
-                view
+                crate::Graphics::Descriptor::view(handle)
             }
         };
+
         let constants = |word: u32| {
             Some(Entry {
                 word,
@@ -178,45 +146,34 @@ impl State {
         if matches!(view, Some(View::Constant(..)))
             && let Some(word) = kept_as(Own::Place)
         {
-            count(constant_kind);
             return constants(word);
         }
         match view {
             Some(View::Constant(address, size)) if address == 0 || size == 0 => {
                 let index = self.null_constants(heap_key, host)?;
-                count(constant_kind);
                 constants(index)
             }
-
             Some(View::Constant(address, size)) => {
                 match table_constants(list, host, &mut self.memo, address, size) {
                     Some(Constants::InHeap(units)) => {
-                        count(constant_kind);
-
                         constants(crate::ShaderIr::Emit::CONSTANTS_IN_HEAP | units)
                     }
                     Some(Constants::At(buffer, offset)) => {
                         let index = self.single(heap_key, host)?;
-
                         host.raw_at(
                             index,
                             &buffer,
                             offset,
                             u64::from(size).next_multiple_of(256),
                         );
-                        count(constant_kind);
-                        count(constant_made_kind);
                         constants(index)
                     }
-                    None => {
-                        count(null_kind);
-                        Some(Entry {
-                            word: host.title_null(),
-                            owed: false,
-                            lasts: Lasts::List,
-                            own: Own::None,
-                        })
-                    }
+                    None => Some(Entry {
+                        word: host.title_null(),
+                        owed: false,
+                        lasts: Lasts::List,
+                        own: Own::None,
+                    }),
                 }
             }
             Some(view) => {
@@ -230,10 +187,7 @@ impl State {
                         index
                     }
                 };
-                null_read(&view);
                 let steady = after(&view, None);
-                count(single_kind);
-                as_constants();
                 Some(Entry {
                     word: index,
                     owed: steady.is_none(),
@@ -243,7 +197,6 @@ impl State {
             }
             None => {
                 once!("table entry: one its layout names holds no view, it is given the null slot");
-                count(null_kind);
                 Some(Entry {
                     word: host.title_null(),
                     owed: false,
@@ -254,6 +207,7 @@ impl State {
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn view_entry(
         &mut self,
         list: &HostList,
@@ -274,6 +228,7 @@ impl State {
         Some(index)
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn twin_entry(
         &mut self,
         list: &HostList,
@@ -292,7 +247,7 @@ impl State {
         Some(index)
     }
 
-
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn null_constants(
         &mut self,
         heap_key: usize,
@@ -307,13 +262,15 @@ impl State {
         Some(index)
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn single(
         &mut self,
         heap_key: usize,
         host: &crate::Graphics::Descriptor::Host::HostHeap,
     ) -> Option<u32> {
         if self.singles.0 != heap_key {
-            self.singles = (heap_key, Vec::new());
+            self.singles.0 = heap_key;
+            self.singles.1.clear();
         }
         if let Some(index) = self.singles.1.pop() {
             return Some(index);
@@ -327,8 +284,10 @@ impl State {
         Some(first)
     }
 
-
-    pub(in crate::Graphics::Commands::Draw) fn bound_views_text(&self, compute: bool) -> Vec<String> {
+    pub(in crate::Graphics::Commands::Draw) fn bound_views_text(
+        &self,
+        compute: bool,
+    ) -> Vec<String> {
         let Some(p) = crate::Graphics::Pipeline::host_pipeline(self.pipeline as This) else {
             return vec!["no host pipeline".into()];
         };
@@ -337,7 +296,7 @@ impl State {
             for u in &stage.meta().used {
                 let what = match (u.root, self.roots_ref(compute).get(usize::from(u.slot))) {
                     (RootType::Table, Some(Root::Table(table))) => {
-                        let handle = table + u64::from(u.table_offset_dwords) * 4;
+                        let handle = table + (u64::from(u.table_offset_dwords) << 2);
                         bound_view_text(crate::Graphics::Descriptor::view(handle).as_ref())
                     }
                     (root, _) => format!("{root:?}"),
@@ -351,8 +310,12 @@ impl State {
         out
     }
 
-
-    pub(in crate::Graphics::Commands::Draw) fn before_shown_target(&self, list: &HostList, triangle: bool) {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn before_shown_target(
+        &self,
+        list: &HostList,
+        triangle: bool,
+    ) {
         if self.depth != 0 {
             return;
         }
@@ -391,16 +354,16 @@ impl State {
         }
         if ran {
             let (count, from) = if rects {
-                (vertices / 3 * 6, 0)
+                ((vertices / 3) * 6, 0)
             } else {
                 (vertices, first)
             };
             list.note_program(|| self.program_text("draw"));
-            // SAFETY: an open list with everything set.
+            // SAFETY: open command list with bound pipeline and input state.
             unsafe {
                 list.list
-                    .DrawInstanced(count, instances, from, first_instance)
-            };
+                    .DrawInstanced(count, instances, from, first_instance);
+            }
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
         self.queried(list, ran);
@@ -409,6 +372,7 @@ impl State {
         }
     }
 
+    #[inline]
     pub(crate) fn queried(&self, list: &HostList, ran: bool) {
         if !list.queries().open() {
             return;
@@ -429,53 +393,67 @@ impl State {
         });
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::Commands::Draw) fn completes_rects(&self) -> bool {
         crate::Graphics::Pipeline::host_pipeline(self.pipeline as This).is_some_and(|p| p.rects)
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn rectangles(&self, list: &HostList, count: u32, first: u32) -> bool {
+    pub(in crate::Graphics::Commands::Draw) fn rectangles(
+        &self,
+        list: &HostList,
+        count: u32,
+        first: u32,
+    ) -> bool {
         let Some(p) = crate::Graphics::Pipeline::host_pipeline(self.pipeline as This) else {
             return false;
         };
+        let mut active_slots = 0u32;
+        for e in &p.inputs {
+            if !e.per_instance && e.slot < 32 {
+                active_slots |= 1u32 << e.slot;
+            }
+        }
         let rects = u64::from(count / 3);
-        for slot in 0..32 {
+        let mut mask = active_slots;
+        while mask != 0 {
+            let slot = mask.trailing_zeros();
+            mask &= mask - 1;
             let elements: Vec<(u32, u32)> = p
                 .inputs
                 .iter()
                 .filter(|e| e.slot == slot && !e.per_instance)
                 .map(|e| (e.offset, e.format))
                 .collect();
-            if elements.is_empty() {
-                continue;
-            }
             let v = self.vertex[slot as usize];
             let stride = u64::from(v.stride);
             let from = v.address + u64::from(first) * stride;
+            let src_bytes = rects * 3 * stride;
             if v.address == 0
                 || stride == 0
                 || u64::from(first + count) * stride > u64::from(v.size)
-                || crate::Graphics::Shadow::find(from, rects * 3 * stride).is_none()
+                || crate::Graphics::Shadow::find(from, src_bytes).is_none()
             {
                 once!(slot, "rectangles: vertices outside their buffer, not drawn");
                 return false;
             }
 
-            if crate::Graphics::Regions::touches_owned(from as usize, (rects * 3 * stride) as usize) {
+            if crate::Graphics::Regions::touches_owned(from as usize, src_bytes as usize) {
                 crate::Graphics::Regions::refused(
                     crate::Graphics::Regions::Refused::Rects,
                     from as usize,
-                    (rects * 3 * stride) as usize,
+                    src_bytes as usize,
                 );
                 return false;
             }
-            let Some((gpu, to)) = list.scratch(rects * 6 * stride) else {
+            let dst_bytes = rects * 6 * stride;
+            let Some((gpu, to)) = list.scratch(dst_bytes) else {
                 return false;
             };
 
             let address = from;
             let from = crate::Graphics::Pieces::readable(
                 from,
-                rects * 3 * stride,
+                src_bytes,
                 crate::Graphics::Pieces::Reader::Rects,
             );
 
@@ -492,7 +470,7 @@ impl State {
             let n = rects as usize;
             list.defer_host_read(from as *const u8, n * 3 * stride, move || {
                 let _mapped = crate::Graphics::Watch::title_memory_reading(from, n * 3 * stride);
-                // SAFETY: the scratch memory is the list's.
+                // SAFETY: scratch memory is owned by the command list.
                 let dst = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n * 6 * stride) };
                 if system_copy {
                     let mut src = vec![0u8; n * 3 * stride];
@@ -508,21 +486,18 @@ impl State {
                     }
                     return;
                 }
-                // SAFETY: the vertices lie in a title buffer (checked when
-
+                // SAFETY: vertices lie in a validated title buffer.
                 let src = unsafe { std::slice::from_raw_parts(from as *const u8, n * 3 * stride) };
                 crate::Graphics::Primitive::expand_rects(src, dst, stride, &elements);
             });
             let view = D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: gpu,
-                SizeInBytes: (rects * 6 * stride as u64) as u32,
+                SizeInBytes: dst_bytes as u32,
                 StrideInBytes: v.stride,
             };
-            // SAFETY: an open list; the view names live scratch memory.
+            // SAFETY: open command list; view points to live scratch memory.
             unsafe { list.list.IASetVertexBuffers(slot, Some(&[view])) };
         }
         true
     }
-
-    
 }

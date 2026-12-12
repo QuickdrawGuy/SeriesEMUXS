@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -9,15 +9,26 @@ use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::core::{GUID, HRESULT, IUnknown, Interface};
 
 const HEAP: u64 = 128 << 20;
+// Heaps start small and grow while new ones are being made in quick succession (streaming
+// while driving or turning), so there are fewer driver calls then and no bigger heaps
+// held while little is asked for. See [`grown`].
 const PC_HEAP_SMALL_RAM: u64 = 16 << 20;
 const CARD_HEAP_SMALL_VRAM: u64 = 16 << 20;
+/// Most doublings of a small heap: 16 MB up to 64 MB.
+const MOST_GROWTH: u64 = 2;
+/// Heaps made closer together than this grow the next one.
+const GROW_WITHIN_US: u64 = 1_000_000;
+/// After this long without a new heap the size is back to the base.
+const SHRINK_AFTER_US: u64 = 5_000_000;
 const SMALL_VRAM_THRESHOLD: u64 = 7680 << 20;
 const LOW_AVAIL_RAM: u64 = 6 << 30;
-const SPARE_IDLE: Duration = Duration::from_secs(2);
+/// An empty heap is kept this long before it is given back (one per kind is kept
+/// for good unless memory is short), so streaming does not make and drop heaps in turn.
+const SPARE_IDLE: Duration = Duration::from_secs(20);
 const MOST: u64 = 32 << 20;
-
 const STEP: u64 = 64 << 10;
 
+#[inline]
 fn heap_size_for(kind: Kind, len: u64) -> u64 {
     let base = if kind != Kind::Card {
         PC_HEAP_SMALL_RAM
@@ -26,11 +37,36 @@ fn heap_size_for(kind: Kind, len: u64) -> u64 {
     {
         CARD_HEAP_SMALL_VRAM
     } else {
-        HEAP
+        return HEAP.max(len);
     };
-    base.max(len)
+    grown(kind, base).max(len)
 }
 
+/// The driver refused a heap made without clearing; heaps are cleared from then on.
+static NOT_ZEROED_REFUSED: AtomicBool = AtomicBool::new(false);
+
+/// `base` doubled once for each heap of this kind made within [`GROW_WITHIN_US`] of the
+/// last, up to [`MOST_GROWTH`] times; back to `base` after [`SHRINK_AFTER_US`] without one.
+/// Called once per heap made.
+fn grown(kind: Kind, base: u64) -> u64 {
+    static LAST_US: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    static STEP: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+    let k = kind as usize;
+    let now = crate::Graphics::Host::now_us().max(1);
+    let last = LAST_US[k].swap(now, Ordering::Relaxed);
+    let since = now.saturating_sub(last);
+    let step = if last == 0 || since >= SHRINK_AFTER_US {
+        0
+    } else if since < GROW_WITHIN_US {
+        (STEP[k].load(Ordering::Relaxed) + 1).min(MOST_GROWTH)
+    } else {
+        STEP[k].load(Ordering::Relaxed)
+    };
+    STEP[k].store(step, Ordering::Relaxed);
+    base << step
+}
+
+#[inline]
 fn low_physical_ram() -> bool {
     static LAST_US: AtomicU64 = AtomicU64::new(0);
     static LOW: AtomicBool = AtomicBool::new(false);
@@ -41,8 +77,8 @@ fn low_physical_ram() -> bool {
             .compare_exchange(prev, now.max(1), Ordering::Relaxed, Ordering::Relaxed)
             .is_ok()
     {
-        let low =
-            crate::Graphics::Host::available_physical_ram().is_some_and(|avail| avail < LOW_AVAIL_RAM);
+        let low = crate::Graphics::Host::available_physical_ram()
+            .is_some_and(|avail| avail < LOW_AVAIL_RAM);
         LOW.store(low, Ordering::Relaxed);
         return low;
     }
@@ -53,17 +89,15 @@ fn low_physical_ram() -> bool {
 #[repr(usize)]
 pub(crate) enum Kind {
     Card = 0,
-
     Upload = 1,
-
     ReadBack = 2,
-
     Shared = 3,
 }
 
 impl Kind {
-    fn place(self) -> crate::Graphics::HostMemory::Place {
-        if self == Kind::Card {
+    #[inline(always)]
+    const fn place(self) -> crate::Graphics::HostMemory::Place {
+        if matches!(self, Kind::Card) {
             crate::Graphics::HostMemory::Place::Card
         } else {
             crate::Graphics::HostMemory::Place::Pc
@@ -73,17 +107,14 @@ impl Kind {
 
 struct Heap {
     heap: ID3D12Heap,
-
     size: u64,
-
     free: BTreeMap<u64, u64>,
-
     free_bytes: u64,
-
     empty_since: Option<Instant>,
 }
 
 impl Heap {
+    #[inline(always)]
     fn empty(&self) -> bool {
         self.free_bytes == self.size
     }
@@ -92,7 +123,6 @@ impl Heap {
 #[derive(Default)]
 struct Pool {
     heaps: Vec<Option<Heap>>,
-
     refused: bool,
 }
 // SAFETY: D3D12 heaps are free-threaded.
@@ -119,6 +149,7 @@ static POOLS: Mutex<[Pool; 4]> = Mutex::new([
 
 static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
+#[inline(always)]
 fn pools() -> std::sync::MutexGuard<'static, [Pool; 4]> {
     POOLS.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -128,17 +159,20 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
-        let fullest = pool
-            .heaps
-            .iter()
-            .enumerate()
-            .filter_map(|(i, h)| {
-                let h = h.as_ref()?;
-                let (&at, &n) = h.free.iter().find(|&(_, &n)| n >= len)?;
-                Some((h.free_bytes, i, at, n))
-            })
-            .min_by_key(|&(free, ..)| free);
-        if let Some((_, i, at, n)) = fullest
+        let mut best: Option<(u64, usize, u64, u64)> = None;
+        for (i, slot) in pool.heaps.iter().enumerate() {
+            let Some(h) = slot.as_ref() else { continue };
+            if h.free_bytes < len {
+                continue;
+            }
+            if best.is_some_and(|(best_free, ..)| h.free_bytes >= best_free) {
+                continue;
+            }
+            if let Some((&at, &n)) = h.free.iter().find(|&(_, &n)| n >= len) {
+                best = Some((h.free_bytes, i, at, n));
+            }
+        }
+        if let Some((_, i, at, n)) = best
             && let Some(h) = pool.heaps[i].as_mut()
         {
             h.free.remove(&at);
@@ -153,6 +187,7 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
             return None;
         }
     }
+
     let heap_size = heap_size_for(kind, len);
     let desc = D3D12_HEAP_DESC {
         SizeInBytes: heap_size,
@@ -180,8 +215,25 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
     let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: plain creation.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    // A card heap is made without clearing it first (the console does not clear its memory
+    // either), which makes the driver call much shorter. A driver that refuses the flag is asked again without it.
+    let mut made = Err(windows::core::Error::empty());
+    if kind == Kind::Card && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed) {
+        let fast = D3D12_HEAP_DESC {
+            Flags: desc.Flags | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+            ..desc
+        };
+        // SAFETY: valid heap description on live device.
+        made = unsafe { device.CreateHeap(&fast, &mut heap) };
+        if made.is_err() {
+            NOT_ZEROED_REFUSED.store(true, Ordering::Relaxed);
+            heap = None;
+        }
+    }
+    if made.is_err() {
+        // SAFETY: valid heap description on live device.
+        made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    }
     let Some(heap) = made.ok().and(heap) else {
         let mut pools = pools();
         let pool = &mut pools[kind as usize];
@@ -232,14 +284,13 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     Some((heap, number, 0))
 }
 
+#[inline]
 fn give(kind: usize, heap: usize, at: u64, len: u64) {
     put_back(kind, heap, at, len);
     COUNT[1].fetch_add(1, Ordering::Relaxed);
 }
 
 fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
-    let now = Instant::now();
-    let low_ram = low_physical_ram();
     let do_sweep = {
         static LAST_SWEEP_US: AtomicU64 = AtomicU64::new(0);
         let now_us = crate::Graphics::Host::now_us();
@@ -249,9 +300,13 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                 .compare_exchange(prev, now_us.max(1), Ordering::Relaxed, Ordering::Relaxed)
                 .is_ok()
     };
+
     let released: Vec<(usize, Heap)> = {
         let mut pools = pools();
         let mut out = Vec::new();
+        let mut now: Option<Instant> = None;
+        let mut low_ram: Option<bool> = None;
+
         {
             let pool = &mut pools[kind];
             let became_empty = if let Some(Some(h)) = pool.heaps.get_mut(heap) {
@@ -269,7 +324,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                 }
                 h.free.insert(at, len);
                 if h.empty() {
-                    h.empty_since = Some(now);
+                    h.empty_since = Some(*now.get_or_insert_with(Instant::now));
                     true
                 } else {
                     false
@@ -277,6 +332,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
             } else {
                 false
             };
+
             if became_empty {
                 let other_empty = pool
                     .heaps
@@ -285,20 +341,33 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
                     .any(|(i, slot)| i != heap && slot.as_ref().is_some_and(Heap::empty));
                 let vram_over_target = kind == Kind::Card as usize
                     && crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target());
-                let release_now =
-                    other_empty || vram_over_target || (kind != Kind::Card as usize && low_ram);
+                let release_now = other_empty
+                    || vram_over_target
+                    || (kind != Kind::Card as usize && *low_ram.get_or_insert_with(low_physical_ram));
                 if release_now && let Some(h) = pool.heaps[heap].take() {
                     out.push((kind, h));
                 }
             }
         }
+
         if do_sweep {
+            let now = *now.get_or_insert_with(Instant::now);
+            let low_ram = *low_ram.get_or_insert_with(low_physical_ram);
             for (k, pool) in pools.iter_mut().enumerate() {
                 let pc_under_pressure = k != Kind::Card as usize && low_ram;
+                let card_over_target = k == Kind::Card as usize
+                    && crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target());
+                let mut spare_kept = pc_under_pressure || card_over_target;
                 for slot in &mut pool.heaps {
+                    let empty = slot.as_ref().is_some_and(Heap::empty);
+                    if empty && !spare_kept {
+                        spare_kept = true;
+                        continue;
+                    }
                     let should_release = slot.as_ref().is_some_and(|h| {
                         h.empty()
                             && (pc_under_pressure
+                                || card_over_target
                                 || h.empty_since.is_some_and(|t| {
                                     now.saturating_duration_since(t) >= SPARE_IDLE
                                 }))
@@ -320,7 +389,36 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
         };
         crate::Graphics::HostMemory::heap_of_pieces_gone(place, h.size);
         COUNT[3].fetch_add(1, Ordering::Relaxed);
-        drop(h);
+        drop_later(h.heap);
+    }
+}
+
+/// Gives a heap back to the driver on a thread of its own: freeing it is a kernel call
+/// that should not hold the thread that freed the last buffer in it.
+fn drop_later(heap: ID3D12Heap) {
+    use std::sync::OnceLock;
+    use std::sync::mpsc::{Sender, channel};
+    static TO: OnceLock<Option<Mutex<Sender<ID3D12Heap>>>> = OnceLock::new();
+    let to = TO.get_or_init(|| {
+        let (tx, rx) = channel::<ID3D12Heap>();
+        std::thread::Builder::new()
+            .name("heap release".into())
+            .spawn(move || {
+                for heap in rx {
+                    drop(heap);
+                }
+            })
+            .ok()
+            .map(|_| Mutex::new(tx))
+    });
+    match to {
+        Some(tx) => {
+            let sent = tx.lock().unwrap_or_else(|e| e.into_inner()).send(heap);
+            if let Err(back) = sent {
+                drop(back.0);
+            }
+        }
+        None => drop(heap),
     }
 }
 
@@ -359,7 +457,7 @@ impl Piece {
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
-        // SAFETY: the caller's pointers; `this` is a live `Piece`.
+        // SAFETY: `this` is a live `Piece` and `out` is verified non-null.
         unsafe {
             if !iid.is_null() && *iid == IUnknown::IID {
                 Piece::add_ref(this);
@@ -372,7 +470,7 @@ impl Piece {
     }
 
     unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
-        // SAFETY: a live `Piece`.
+        // SAFETY: `this` is a live `Piece`.
         unsafe { &*this.cast::<Piece>() }
             .refs
             .fetch_add(1, Ordering::Relaxed)
@@ -380,18 +478,34 @@ impl Piece {
     }
 
     unsafe extern "system" fn release(this: *mut c_void) -> u32 {
-        // SAFETY: a live `Piece`.
+        // SAFETY: `this` is a live `Piece`.
         let left = unsafe { &*this.cast::<Piece>() }
             .refs
             .fetch_sub(1, Ordering::AcqRel)
             - 1;
         if left == 0 {
-            // SAFETY: the last reference: made by `Box::into_raw` in `buffer`.
+            // SAFETY: last reference; paired with `Box::into_raw` in `buffer`.
             let piece = unsafe { Box::from_raw(this.cast::<Piece>()) };
             crate::Graphics::HostMemory::piece_back(piece.pool, piece.kind.place(), piece.len);
             give(piece.kind as usize, piece.heap, piece.at, piece.len);
         }
         left
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn warn_placed_buffer_failed(err: Option<windows::core::Error>, size: u64, kind: usize) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if !SAID.is_completed() {
+        SAID.call_once(|| {
+            tracing::warn!(
+                error = ?err,
+                size,
+                kind,
+                "a buffer could not be placed in a heap of ours: committed instead (said once)"
+            );
+        });
     }
 }
 
@@ -404,14 +518,15 @@ pub(crate) fn buffer(
     state: D3D12_RESOURCE_STATES,
     flags: D3D12_RESOURCE_FLAGS,
 ) -> Option<ID3D12Resource> {
-    let len = size.max(1).next_multiple_of(STEP);
+    let width = size.max(1);
+    let len = width.next_multiple_of(STEP);
     if len > MOST {
         return None;
     }
     let (heap, number, at) = take(device, kind, len)?;
     let desc = D3D12_RESOURCE_DESC {
         Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
-        Width: size.max(1),
+        Width: width,
         Height: 1,
         DepthOrArraySize: 1,
         MipLevels: 1,
@@ -424,19 +539,11 @@ pub(crate) fn buffer(
         ..Default::default()
     };
     let mut made: Option<ID3D12Resource> = None;
-    // SAFETY: a heap of ours and a piece of it nothing else lies in.
+    // SAFETY: live heap and disjoint offset range `[at, at + len)`.
     let placed = unsafe { device.CreatePlacedResource(&heap, at, &desc, state, None, &mut made) };
     let Some(buffer) = placed.as_ref().ok().and(made) else {
         give(kind as usize, number, at, len);
-        static SAID: std::sync::Once = std::sync::Once::new();
-        SAID.call_once(|| {
-            tracing::warn!(
-                error = ?placed.err(),
-                size,
-                kind = kind as usize,
-                "a buffer could not be placed in a heap of ours: committed instead (said once)"
-            );
-        });
+        warn_placed_buffer_failed(placed.err(), size, kind as usize);
         return None;
     };
     let piece = Box::into_raw(Box::new(Piece {
@@ -448,11 +555,9 @@ pub(crate) fn buffer(
         at,
         len,
     }));
-    // SAFETY: a COM object of ours, its first field its method table; the
-
+    // SAFETY: `Piece` begins with a valid `IUnknown`-compatible vtable pointer.
     let unknown = unsafe { IUnknown::from_raw(piece.cast()) };
-    // SAFETY: a plain call on a live buffer; the host takes a reference of
-
+    // SAFETY: live D3D12 buffer; COM takes its own reference.
     if unsafe { buffer.SetPrivateDataInterface(&KEY, &unknown) }.is_err() {
         std::mem::forget(unknown);
         COUNT[2].fetch_add(1, Ordering::Relaxed);
@@ -478,16 +583,19 @@ unsafe impl Send for Tiles {}
 unsafe impl Sync for Tiles {}
 
 impl Tiles {
+    #[inline(always)]
     pub(crate) fn heap(&self) -> &ID3D12Heap {
         &self.heap
     }
 
+    #[inline(always)]
     pub(crate) fn at(&self) -> u64 {
         self.at
     }
 }
 
 impl Drop for Tiles {
+    #[inline]
     fn drop(&mut self) {
         crate::Graphics::HostMemory::piece_back(self.pool, self.kind.place(), self.len);
         put_back(self.kind as usize, self.number, self.at, self.len);
@@ -500,7 +608,7 @@ pub(crate) fn tiles(
     pool: crate::Graphics::HostMemory::Pool,
     len: u64,
 ) -> Option<Tiles> {
-    if len == 0 || !len.is_multiple_of(STEP) || len > MOST {
+    if len == 0 || (len & (STEP - 1)) != 0 || len > MOST {
         return None;
     }
     let (heap, number, at) = take(device, kind, len)?;

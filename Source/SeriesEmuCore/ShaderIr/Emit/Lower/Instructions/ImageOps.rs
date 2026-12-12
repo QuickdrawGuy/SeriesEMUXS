@@ -436,55 +436,6 @@ pub(in crate::ShaderIr::Emit::Lower) fn image(&mut self, inst: &Inst, b: usize, 
                     }
                 }
             }
-            if op == 62
-                && crate::ShaderIr::Emit::ByHash::rounded_points()
-                && !*unorm
-                && kind != 5
-                && chosen.is_none()
-                && let Source::Constant(w) = ss
-                && let [w0, w1, w2, w3, ..] = w[..]
-                && point_rounds(w0, w2)
-            {
-                let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
-                let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
-                let zero = self.s.m.i32(0);
-                let sampler = crate::ShaderIr::Emit::StaticSampler::from_words([w0, w1, w2, w3]);
-                let named_level = name == "image_sample_l";
-                let mip = if sampler.max_lod == 0.0 && sampler.min_lod == 0.0
-                    || !named_level && sampler.mip_lod_bias <= 0.0 && sampler.min_lod == 0.0
-                {
-                    zero
-                } else {
-                    let bias = self.s.m.f32(sampler.mip_lod_bias.to_bits());
-                    let biased = if named_level {
-                        let lod = addr_packed(self, coord_base, coords)?;
-                        let lod = to_float(self, lod);
-                        self.s.m.bin(c, Bin::Add, lod, bias)
-                    } else {
-                        bias
-                    };
-                    let hi = self.s.m.f32(sampler.max_lod.to_bits());
-                    let lo = self.s.m.f32(sampler.min_lod.to_bits());
-                    let lod = self.binary(36, biased, hi); // min
-                    let lod = self.binary(35, lod, lo); // max
-                    let half = self.s.m.f32(0.5f32.to_bits());
-                    let lod = self.s.m.bin(c, Bin::Add, lod, half);
-                    let mip = self.s.m.cast(c, Cast::FpToUi, lod, i32t);
-                    let base = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, zero]);
-                    let levels = self.s.m.extract(c, base, 3);
-                    let one = self.s.m.i32(1);
-                    let last = self.s.m.bin(c, Bin::Sub, levels, one);
-                    self.s.op(c, "binary.i32", Attr::ReadNone, i32t, 40, &[mip, last]) // UMin
-                };
-                let d = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, mip]);
-                let step = self.s.m.f32((1.0f32 / 512.0).to_bits());
-                for (k, slot) in cs.iter_mut().enumerate().take(spatial) {
-                    let n = self.s.m.extract(c, d, k as u32);
-                    let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
-                    let by = self.s.m.bin(c, Bin::SDiv, step, n);
-                    *slot = self.s.m.bin(c, Bin::Add, *slot, by);
-                }
-            }
             let mut args = vec![h, sh];
             args.extend(&cs);
             let clamp = if has_cl {
@@ -806,11 +757,4 @@ pub(in crate::ShaderIr::Emit::Lower) fn image(&mut self, inst: &Inst, b: usize, 
     }
 
     
-}
-
-/// Whether the console's immediate sampler with words 0 and 2 takes a point sample by rounding
-/// its scaled coordinate from one level: truncation bit (word 0, bit 27) clear, point
-/// magnification and minification (word 2, bits 20-23), and a point mip filter or none.
-pub(in crate::ShaderIr::Emit::Lower) fn point_rounds(word0: u32, word2: u32) -> bool {
-    word0 & (1 << 27) == 0 && word2 >> 20 & 0xF == 0 && word2 >> 26 & 3 <= 1
 }

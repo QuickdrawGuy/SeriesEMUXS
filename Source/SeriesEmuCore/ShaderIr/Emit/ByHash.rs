@@ -68,22 +68,9 @@ pub fn enter(_rules: Rules) -> Guard {
     Guard
 }
 
-const ROUNDED_POINT_SAMPLES: &[u64] = &[0x52a8_6f2c_41d1_882b];
-
-thread_local! {
-    static ROUNDED_POINTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
 #[inline]
-pub fn enter_hash(hash: u64) -> Guard {
-    ROUNDED_POINTS.with(|flag| flag.set(ROUNDED_POINT_SAMPLES.contains(&hash)));
+pub fn enter_hash(_hash: u64) -> Guard {
     Guard
-}
-
-/// Reports whether the shader currently being translated requires rounded point sampling.
-#[inline(always)]
-pub fn rounded_points() -> bool {
-    ROUNDED_POINTS.with(std::cell::Cell::get)
 }
 
 #[inline(always)]

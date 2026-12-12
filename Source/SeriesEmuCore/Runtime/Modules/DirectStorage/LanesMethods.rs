@@ -86,10 +86,12 @@ pub(in crate::Runtime::Modules::DirectStorage) fn scheduler() -> Option<&'static
         .as_ref()?;
     STARTED.call_once(|| {
         let logical = std::thread::available_parallelism().map_or(4, |n| n.get());
+        // At most half the logical processors: decompression comes in bursts while the world
+        // streams, and three quarters of them took the cores the title's own threads run on.
         let default_workers = if is_low_ram_host() {
             (logical / 2).clamp(2, 6)
         } else {
-            (logical * 3 / 4).clamp(4, 16)
+            (logical / 2).clamp(4, 8)
         };
         let workers = Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
             

@@ -81,9 +81,14 @@ impl Figures {
     }
 }
 
-const SMALL_CARD_BUDGET: u64 = 7680 << 20;
-const SMALL_CARD_OVERHEAD_DEFAULT_MB: u64 = 768;
-const TIGHT_TRIM_EXTRA: u64 = 256 << 20;
+/// Cards with less memory than this for the process (8 GB cards report about 7 GB) keep
+/// [`SMALL_CARD_OVERHEAD_DEFAULT_MB`] free for the desktop, other programs and the driver:
+/// past what the card has, Windows moves memory out to shared memory and frames dip.
+const SMALL_CARD_BUDGET: u64 = 9216 << 20;
+const SMALL_CARD_OVERHEAD_DEFAULT_MB: u64 = 1536;
+/// Card memory given up more while shared memory or the commit is tight, or the process
+/// is past its budget.
+const TIGHT_TRIM_EXTRA: u64 = 768 << 20;
 
 const SHARED_TIGHT_NUM: u64 = 70;
 const SHARED_TIGHT_DEN: u64 = 100;
@@ -172,7 +177,7 @@ fn fg_headroom_for(generated_each: u32) -> u64 {
         return 0;
     }
     let extra = u64::from(generated_each.saturating_sub(1)) << 27;
-    ((768 << 20) + extra).min(1280 << 20)
+    ((512 << 20) + extra).min(1024 << 20)
 }
 
 #[inline]
@@ -458,7 +463,9 @@ fn look_slow(frame: u64) -> (Option<Figures>, u64) {
             (0, 0)
         }
     };
-    let tight = is_shared_or_commit_tight(shared_budget, shared_used, l.avail_page_file);
+    // Past the budget, Windows has started moving card memory out to shared memory.
+    let over_budget = l.figures.is_some_and(|f| f.used > f.budget);
+    let tight = over_budget || is_shared_or_commit_tight(shared_budget, shared_used, l.avail_page_file);
     if tight != TIGHT.load(Relaxed) {
         TIGHT.store(tight, Relaxed);
         log_pressure_transition(tight, shared_used, shared_budget, l.avail_page_file);

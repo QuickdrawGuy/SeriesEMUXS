@@ -1,4 +1,5 @@
 use std::ffi::c_void;
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,29 +11,17 @@ use windows::core::{GUID, HRESULT, IUnknown, Interface};
 #[repr(usize)]
 pub(crate) enum Pool {
     Streamed = 0,
-
     Textures,
-
     Copies,
-
     FedHeap,
-
     Geometry,
-
     RayTracing,
-
     Bind,
-
     FrameGen,
-
     Sharpen,
-
     Upload,
-
     ReadBack,
-
     Diagnostics,
-
     AliasPool,
 }
 
@@ -78,10 +67,10 @@ impl Pool {
 #[repr(usize)]
 pub(crate) enum Place {
     Card = 0,
-
     Pc = 1,
 }
 
+#[inline(always)]
 pub(crate) fn place_of(heap: &D3D12_HEAP_PROPERTIES) -> Place {
     match heap.Type {
         D3D12_HEAP_TYPE_DEFAULT | D3D12_HEAP_TYPE_GPU_UPLOAD => Place::Card,
@@ -91,22 +80,23 @@ pub(crate) fn place_of(heap: &D3D12_HEAP_PROPERTIES) -> Place {
 }
 
 static BYTES: [[AtomicU64; 2]; N] = [const { [const { AtomicU64::new(0) }; 2] }; N];
-
 static HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 static IN_HEAPS: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
-
 static UNTAGGED: AtomicU64 = AtomicU64::new(0);
 
+#[inline(always)]
 fn add(pool: Pool, place: Place, bytes: u64) {
     BYTES[pool as usize][place as usize].fetch_add(bytes, Ordering::Relaxed);
 }
 
+#[inline(always)]
 fn sub(pool: usize, place: usize, bytes: u64) {
     BYTES[pool][place].fetch_sub(bytes, Ordering::Relaxed);
 }
 
+#[inline]
 pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3D12Resource) {
-    // SAFETY: a plain query of a live resource.
+    // SAFETY: live D3D12 resource.
     let desc = unsafe { resource.GetDesc() };
     let bytes = if desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
         desc.Width.next_multiple_of(64 << 10)
@@ -114,38 +104,52 @@ pub(crate) fn committed(pool: Pool, heap: &D3D12_HEAP_PROPERTIES, resource: &ID3
         let Some(host) = crate::Graphics::Host::host() else {
             return;
         };
-        // SAFETY: a plain query on a live device.
-        unsafe {
-            host.device
-                .GetResourceAllocationInfo(0, &[desc])
-                .SizeInBytes
-        }
+        // SAFETY: live D3D12 device.
+        unsafe { host.device.GetResourceAllocationInfo(0, &[desc]).SizeInBytes }
     };
     tag(resource, pool, place_of(heap), bytes);
 }
 
+#[inline]
 pub(crate) fn heap(pool: Pool, heap: &ID3D12Heap) {
-    // SAFETY: a plain query of a live heap.
+    // SAFETY: live D3D12 heap.
     let desc = unsafe { heap.GetDesc() };
     tag(heap, pool, place_of(&desc.Properties), desc.SizeInBytes);
 }
 
+#[inline(always)]
 pub(crate) fn heap_of_pieces(place: Place, bytes: u64) {
     HEAPS[place as usize].fetch_add(bytes, Ordering::Relaxed);
 }
 
+#[inline(always)]
 pub(crate) fn heap_of_pieces_gone(place: Place, bytes: u64) {
     HEAPS[place as usize].fetch_sub(bytes, Ordering::Relaxed);
 }
 
+#[inline(always)]
 pub(crate) fn piece(pool: Pool, place: Place, bytes: u64) {
     add(pool, place, bytes);
     IN_HEAPS[place as usize].fetch_add(bytes, Ordering::Relaxed);
 }
 
+#[inline(always)]
 pub(crate) fn piece_back(pool: Pool, place: Place, bytes: u64) {
     sub(pool as usize, place as usize, bytes);
     IN_HEAPS[place as usize].fetch_sub(bytes, Ordering::Relaxed);
+}
+
+#[cold]
+#[inline(never)]
+fn warn_untagged(e: windows::core::Error, pool: Pool, bytes: u64) {
+    if UNTAGGED.fetch_add(1, Ordering::Relaxed) == 0 {
+        tracing::warn!(
+            error = %e,
+            pool = pool.name(),
+            bytes,
+            "memory account: a host object takes no private data and is not counted (said once; counted)"
+        );
+    }
 }
 
 fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
@@ -156,17 +160,13 @@ fn tag(object: &ID3D12Object, pool: Pool, place: Place, bytes: u64) {
         place,
         bytes,
     }));
-    // SAFETY: a COM object of ours, its first field its method table; the
-
+    // SAFETY: `Tag` begins with a valid `IUnknown`-compatible vtable pointer.
     let unknown = unsafe { IUnknown::from_raw(tag.cast()) };
 
     add(pool, place, bytes);
-    // SAFETY: a plain call on a live object; the host takes a reference of
-
+    // SAFETY: live D3D12 object; COM takes its own reference.
     if let Err(e) = unsafe { object.SetPrivateDataInterface(&KEY, &unknown) } {
-        if UNTAGGED.fetch_add(1, Ordering::Relaxed) == 0 {
-            tracing::warn!(error = %e, pool = pool.name(), bytes, "memory account: a host object takes no private data and is not counted (said once; counted)");
-        }
+        warn_untagged(e, pool, bytes);
     }
 }
 
@@ -203,7 +203,7 @@ impl Tag {
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
-        // SAFETY: the caller's pointers; `this` is a live `Tag`.
+        // SAFETY: `this` is a live `Tag` and `out` is verified non-null.
         unsafe {
             if !iid.is_null() && *iid == IUnknown::IID {
                 Tag::add_ref(this);
@@ -216,7 +216,7 @@ impl Tag {
     }
 
     unsafe extern "system" fn add_ref(this: *mut c_void) -> u32 {
-        // SAFETY: a live `Tag`.
+        // SAFETY: `this` is a live `Tag`.
         unsafe { &*this.cast::<Tag>() }
             .refs
             .fetch_add(1, Ordering::Relaxed)
@@ -224,13 +224,13 @@ impl Tag {
     }
 
     unsafe extern "system" fn release(this: *mut c_void) -> u32 {
-        // SAFETY: a live `Tag`.
+        // SAFETY: `this` is a live `Tag`.
         let left = unsafe { &*this.cast::<Tag>() }
             .refs
             .fetch_sub(1, Ordering::AcqRel)
             - 1;
         if left == 0 {
-            // SAFETY: the last reference: made by `Box::into_raw` in `tag`.
+            // SAFETY: last reference; paired with `Box::into_raw` in `tag`.
             let tag = unsafe { Box::from_raw(this.cast::<Tag>()) };
             sub(tag.pool as usize, tag.place as usize, tag.bytes);
         }
@@ -240,12 +240,12 @@ impl Tag {
 
 pub(crate) struct Account {
     pub(crate) pools: [[u64; 2]; N],
-
     pub(crate) free: [u64; 2],
     pub(crate) streamed_free: u64,
 }
 
 impl Account {
+    #[inline]
     pub(crate) fn total(&self, place: Place) -> u64 {
         self.pools.iter().map(|p| p[place as usize]).sum::<u64>() + self.free[place as usize]
     }
@@ -253,10 +253,12 @@ impl Account {
     pub(crate) fn largest(&self, place: Place) -> Vec<(Pool, u64)> {
         let mut pools: Vec<(Pool, u64)> = POOLS
             .iter()
-            .map(|&p| (p, self.pools[p as usize][place as usize]))
-            .filter(|&(_, b)| b > 0)
+            .filter_map(|&p| {
+                let b = self.pools[p as usize][place as usize];
+                (b > 0).then_some((p, b))
+            })
             .collect();
-        pools.sort_by_key(|&(_, b)| std::cmp::Reverse(b));
+        pools.sort_unstable_by_key(|&(_, b)| std::cmp::Reverse(b));
         pools
     }
 }
@@ -264,7 +266,10 @@ impl Account {
 pub(crate) fn now() -> Account {
     let mut pools = [[0u64; 2]; N];
     for (p, bytes) in pools.iter_mut().zip(&BYTES) {
-        *p = [0, 1].map(|i| bytes[i].load(Ordering::Relaxed));
+        *p = [
+            bytes[0].load(Ordering::Relaxed),
+            bytes[1].load(Ordering::Relaxed),
+        ];
     }
     let free_of = |i: usize| {
         HEAPS[i]
@@ -285,28 +290,43 @@ pub(crate) fn now() -> Account {
 
 static TITLE_WC_HEAP: AtomicU64 = AtomicU64::new(0);
 
+#[inline(always)]
 pub fn title_wc_heap(allocator: usize) {
     TITLE_WC_HEAP.store(allocator as u64, Ordering::Relaxed);
 }
 
+#[inline]
 fn title_wc_heap_use() -> Option<[u64; 3]> {
     let allocator = TITLE_WC_HEAP.load(Ordering::Relaxed) as usize;
     if allocator == 0 {
         return None;
     }
-    // SAFETY: a static object of app image, named by the build's
-
+    // SAFETY: static allocator object in app image.
     Some([88, 48, 128].map(|at| unsafe { ((allocator + at) as *const u64).read_volatile() }))
 }
 
 const EVERY: Duration = Duration::from_secs(30);
-
 const WARN_EVERY: Duration = Duration::from_secs(5);
 
 static START: OnceLock<Instant> = OnceLock::new();
 static WRITTEN: AtomicU64 = AtomicU64::new(0);
 static WARNED: AtomicU64 = AtomicU64::new(0);
 static OVER: AtomicBool = AtomicBool::new(false);
+
+#[cold]
+#[inline(never)]
+fn warn_over_budget(own: [u64; 4], shared: [u64; 4]) {
+    let mb = |b: u64| b >> 20;
+    tracing::warn!(
+        "video memory: the card's own memory in use {} of a budget of {} MB ({} MB past its budget; \
+         shared in use {} of {} MB)",
+        mb(own[1]),
+        mb(own[0]),
+        mb(own[1].saturating_sub(own[0])),
+        mb(shared[1]),
+        mb(shared[0]),
+    );
+}
 
 pub(crate) fn second() {
     let start = *START.get_or_init(Instant::now);
@@ -323,16 +343,7 @@ pub(crate) fn second() {
         {
             WARNED.store(now.max(1), Ordering::Relaxed);
             if let Some([own, shared]) = groups {
-                let mb = |b: u64| b >> 20;
-                tracing::warn!(
-                    "video memory: the card's own memory in use {} of a budget of {} MB ({} MB past its budget; \
-                     shared in use {} of {} MB)",
-                    mb(own[1]),
-                    mb(own[0]),
-                    mb(own[1].saturating_sub(own[0])),
-                    mb(shared[1]),
-                    mb(shared[0]),
-                );
+                warn_over_budget(own, shared);
             }
         }
     }
@@ -346,22 +357,26 @@ pub(crate) fn second() {
     line(groups, passed);
 }
 
+#[cold]
+#[inline(never)]
 fn line(groups: Option<[[u64; 4]; 2]>, passed: bool) {
     let mb = |b: u64| b >> 20;
     let a = now();
     let kept = crate::Graphics::Mips::kept_bytes();
-    let list = |place: Place| {
-        a.largest(place)
-            .iter()
-            .map(|&(p, b)| {
-                if p == Pool::Streamed {
-                    format!("{} {} (kept mip textures {})", p.name(), mb(b), mb(kept))
-                } else {
-                    format!("{} {}", p.name(), mb(b))
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
+    let format_list = |place: Place| {
+        let largest = a.largest(place);
+        let mut s = String::with_capacity(largest.len() * 32);
+        for (idx, &(p, b)) in largest.iter().enumerate() {
+            if idx != 0 {
+                s.push_str(", ");
+            }
+            if p == Pool::Streamed {
+                let _ = write!(s, "{} {} (kept mip textures {})", p.name(), mb(b), mb(kept));
+            } else {
+                let _ = write!(s, "{} {}", p.name(), mb(b));
+            }
+        }
+        s
     };
     let card = a.total(Place::Card);
     let system = groups.map_or_else(
@@ -388,11 +403,11 @@ fn line(groups: Option<[[u64; 4]; 2]>, passed: bool) {
             ""
         },
         mb(card),
-        list(Place::Card),
+        format_list(Place::Card),
         mb(a.free[0]),
         mb(a.streamed_free),
         mb(a.total(Place::Pc)),
-        list(Place::Pc),
+        format_list(Place::Pc),
         mb(a.free[1]),
         system,
         match title_wc_heap_use() {

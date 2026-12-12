@@ -1,20 +1,65 @@
 use super::*;
 
-pub(in crate::Graphics::Resources::TextureEvents) fn lock_written(resource: crate::Graphics::ComObjects::This, mode: u8, flagged: bool, wrote: bool) {
+#[cold]
+#[inline(never)]
+fn log_lock_excluded(resource: crate::Graphics::ComObjects::This, why: &str, mode: u8) {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if SAID.load(Relaxed) < 16 && SAID.fetch_add(1, Relaxed) < 16 {
+        tracing::debug!(
+            resource = ?resource,
+            shape = %crate::Graphics::Resource::shape(resource),
+            mode,
+            "texture events: a lock wrote a {why} texture the host writes; not uploaded (left out by design)"
+        );
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn log_first_lock_write(
+    resource: crate::Graphics::ComObjects::This,
+    address: u64,
+    flagged: bool,
+    wrote: bool,
+    mode: u8,
+    host: &Option<Arc<crate::Graphics::Resource::HostTexture>>,
+) {
+    static NAMED: AtomicU64 = AtomicU64::new(0);
+    if NAMED.load(Relaxed) < 64 && NAMED.fetch_add(1, Relaxed) < 64 {
+        let seen = "(its creation chain: diagnostics builds)";
+        tracing::debug!(
+            resource = ?resource,
+            at = format_args!("{address:#x}"),
+            shape = %crate::Graphics::Resource::shape(resource),
+            condition = match (flagged, wrote) {
+                (true, true) => "its flags (target or unordered access) and a host copy or resolve into it",
+                (true, false) => "its flags (target or unordered access)",
+                _ => "a host copy or resolve into it (host_wrote)",
+            },
+            mode,
+            host_copy = %host.as_ref().map_or_else(
+                || "none yet (its making fills it)".to_string(),
+                |h| format!("made, in host layouts {:?}", h.layouts())
+            ),
+            seen = %seen,
+            "texture events: the first lock that writes a texture the host writes or wrote: its lock writes go into \
+             its host copy from now on"
+        );
+    }
+}
+
+pub(in crate::Graphics::Resources::TextureEvents) fn lock_written(
+    resource: crate::Graphics::ComObjects::This,
+    mode: u8,
+    flagged: bool,
+    wrote: bool,
+) {
     let Some((memory, desc)) = crate::Graphics::Resource::texture_memory(resource) else {
         return;
     };
     if let Some(why) = crate::Graphics::Resource::lock_excluded(resource) {
         add(LOCK_EXCLUDED, 1);
-        static SAID: AtomicU64 = AtomicU64::new(0);
-        if SAID.fetch_add(1, Relaxed) < 16 {
-            tracing::debug!(
-                resource = ?resource,
-                shape = %crate::Graphics::Resource::shape(resource),
-                mode,
-                "texture events: a lock wrote a {why} texture the host writes; not uploaded (left out by design)"
-            );
-        }
+        log_lock_excluded(resource, why, mode);
         return;
     }
     let first = crate::Graphics::Resource::follow_locks(resource);
@@ -29,45 +74,8 @@ pub(in crate::Graphics::Resources::TextureEvents) fn lock_written(resource: crat
     if wrote {
         add(LOCK_OF_HOST_WROTE, 1);
     }
-    let list_wrote = false;
     if first {
-        static NAMED: AtomicU64 = AtomicU64::new(0);
-        if NAMED.fetch_add(1, Relaxed) < 64 {
-            let seen = "(its creation chain: diagnostics builds)";
-            tracing::debug!(
-                resource = ?resource,
-                at = format_args!("{address:#x}"),
-                shape = %crate::Graphics::Resource::shape(resource),
-                condition = match (flagged, wrote) {
-                    (true, true) => "its flags (target or unordered access) and a host copy or resolve into it",
-                    (true, false) => "its flags (target or unordered access)",
-                    _ => "a host copy or resolve into it (host_wrote)",
-                },
-                mode,
-                host_copy = %host.as_ref().map_or_else(
-                    || "none yet (its making fills it)".to_string(),
-                    |h| format!("made, in host layouts {:?}", h.layouts())
-                ),
-                seen = %seen,
-                "texture events: the first lock that writes a texture the host writes or wrote: its lock writes go into \
-                 its host copy from now on"
-            );
-        }
-    }
-    if list_wrote {
-        add(LOCK_GPU_WROTE, 1);
-        static SAID: AtomicU64 = AtomicU64::new(0);
-        if SAID.fetch_add(1, Relaxed) < 16 {
-            tracing::warn!(
-                resource = ?resource,
-                shape = %crate::Graphics::Resource::shape(resource),
-                host_wrote = wrote,
-                mode,
-                "texture events: a lock wrote a texture a list recorded in a write state since its last upload at a \
-                 lock (or since its host copy was made): what a GPU writer left where the lock did not write is \
-                 replaced by title memory's bytes"
-            );
-        }
+        log_first_lock_write(resource, address, flagged, wrote, mode, &host);
     }
     let Some(host) = host else {
         add(LOCK_NO_HOST, 1);
@@ -108,7 +116,7 @@ pub(crate) fn object_made(
         resource,
         placed: kind == crate::Graphics::Resource::Creation::PlacedView,
         desc,
-        host: Some(host.clone()),
+        host: Some(Arc::clone(host)),
     };
     feed(memory as u64, vec![t], Fill::Made, &MADE_COUNTS, from);
 }
@@ -158,8 +166,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed(
     let mut unmade = Vec::new();
     let uploaded = feed_made(address, found, fill, counts, from, &mut unmade);
     for resource in unmade {
-        if crate::Graphics::Resource::host_copy_stated(resource) {
-        }
+        let _ = crate::Graphics::Resource::host_copy_stated(resource);
     }
     uploaded
 }
@@ -232,15 +239,15 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
                 f.footprints
                     .iter()
                     .find(|(at, _)| *at == first)
-                    .map(|(_, f)| f.clone())
+                    .map(|(_, f)| Arc::clone(f))
             })
         });
         let footprints = cached.or_else(|| {
-            // SAFETY: a live resource.
+            // SAFETY: live D3D12 texture resource.
             let f = Arc::new(footprints(&unsafe { host.texture.GetDesc() }, first, 0)?);
             with_objects(|o| {
                 if let Some(fed) = o.fed.get_mut(&key) {
-                    fed.footprints.push((first, f.clone()));
+                    fed.footprints.push((first, Arc::clone(&f)));
                 }
             });
             Some(f)
@@ -310,7 +317,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
 
             with_queue(|q| {
                 q.objects.push(ObjectUpload {
-                    host: host.clone(),
+                    host: Arc::clone(&host),
                     buffer,
                     copies,
                 })
@@ -344,6 +351,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
     uploaded
 }
 
+#[inline]
 pub(crate) fn object_told(resource: crate::Graphics::ComObjects::This) -> bool {
     crate::Graphics::Resource::texture_memory(resource).is_some_and(|(memory, _)| {
         with_objects(|o| o.filled.get(&(memory as u64)).is_some_and(|p| p.told))
@@ -386,21 +394,32 @@ pub fn video_written(
     }
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn video_plane(address: u64, at: usize, plane: u32, set: u32) {
+#[cold]
+#[inline(never)]
+fn warn_video_no_texture(address: u64, at: usize, plane: u32, set: u32) {
+    static SAID: AtomicU64 = AtomicU64::new(0);
+    if SAID.load(Relaxed) < 16 && SAID.fetch_add(1, Relaxed) < 16 {
+        tracing::warn!(
+            window_b = format_args!("{address:#x}"),
+            window_a = format_args!("{at:#x}"),
+            plane,
+            set,
+            object_at_window_a = !crate::Graphics::Resource::textures_at(at as u64).is_empty(),
+            "texture events: a video plane written back with no texture the title fills at its address"
+        );
+    }
+}
+
+pub(in crate::Graphics::Resources::TextureEvents) fn video_plane(
+    address: u64,
+    at: usize,
+    plane: u32,
+    set: u32,
+) {
     let found = crate::Graphics::Resource::textures_at(address);
     if found.is_empty() {
         add(VIDEO_NO_TEXTURE, 1);
-        static SAID: AtomicU64 = AtomicU64::new(0);
-        if SAID.fetch_add(1, Relaxed) < 16 {
-            tracing::warn!(
-                window_b = format_args!("{address:#x}"),
-                window_a = format_args!("{at:#x}"),
-                plane,
-                set,
-                object_at_window_a = !crate::Graphics::Resource::textures_at(at as u64).is_empty(),
-                "texture events: a video plane written back with no texture the title fills at its address"
-            );
-        }
+        warn_video_no_texture(address, at, plane, set);
         return;
     }
     if feed(address, found, Fill::Video { plane, set }, &VIDEO_COUNTS, 0) > 0 {
@@ -408,20 +427,28 @@ pub(in crate::Graphics::Resources::TextureEvents) fn video_plane(address: u64, a
     }
 }
 
+#[inline]
 pub(crate) fn take_objects() -> Vec<ObjectUpload> {
-    with_queue(|q| std::mem::take(&mut q.objects))
+    with_queue(|q| {
+        if q.objects.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut q.objects)
+        }
+    })
 }
 
 pub(crate) struct Upload {
     pub(crate) hosted: Arc<Hosted>,
-
-    pub(in crate::Graphics::Resources::TextureEvents) from: Option<(ID3D12Resource, u64, Arc<Shape>)>,
+    pub(in crate::Graphics::Resources::TextureEvents) from:
+        Option<(ID3D12Resource, u64, Arc<Shape>)>,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Upload {}
 
 impl Upload {
+    #[inline]
     pub(crate) fn buffer(&self) -> Option<ID3D12Resource> {
         self.from.as_ref().map(|(buffer, _, _)| buffer.clone())
     }
@@ -461,49 +488,58 @@ pub(crate) fn take() -> Option<Drained> {
         filled_watch();
     }
     let (pending, mut mirrors, unbind, remakes) = loop {
-        let unread: Vec<Arc<Late>> = with_queue(|q| {
-            let unread = |p: &&Pending| matches!(*p.late.state(), Bytes::Waiting | Bytes::Reading);
-            q.uploads
-                .iter()
-                .filter(unread)
-                .map(|p| p.late.clone())
-                .collect()
-        });
-        if !unread.is_empty() {
-            let _drain = crate::Profiling::zone!("texture events: take drain", "{}", unread.len());
-            for late in &unread {
-                read_late(late, true);
-            }
+        enum Step {
+            Empty,
+            Ready(
+                (
+                    Vec<Pending>,
+                    Vec<u64>,
+                    Vec<(u64, Arc<Hosted>)>,
+                    Vec<u64>,
+                ),
+            ),
+            Unread(Vec<Arc<Late>>),
         }
-        let taken = with_queue(|q| {
-            if q.uploads
-                .iter()
-                .any(|p| matches!(*p.late.state(), Bytes::Waiting | Bytes::Reading))
-            {
-                return None;
-            }
+        let step = with_queue(|q| {
             if q.uploads.is_empty()
                 && q.mirrors.is_empty()
                 && q.unbind.is_empty()
                 && q.remakes.is_empty()
             {
-                return Some(None);
+                return Step::Empty;
+            }
+            let unread: Vec<Arc<Late>> = q
+                .uploads
+                .iter()
+                .filter(|p| matches!(*p.late.state(), Bytes::Waiting | Bytes::Reading))
+                .map(|p| Arc::clone(&p.late))
+                .collect();
+            if !unread.is_empty() {
+                return Step::Unread(unread);
             }
             q.bytes = 0;
-            Some(Some((
+            Step::Ready((
                 std::mem::take(&mut q.uploads),
                 std::mem::take(&mut q.mirrors),
                 std::mem::take(&mut q.unbind),
                 std::mem::take(&mut q.remakes),
-            )))
+            ))
         });
-        match taken {
-            Some(taken) => break taken?,
-            None => continue,
+        match step {
+            Step::Empty => return None,
+            Step::Ready(taken) => break taken,
+            Step::Unread(unread) => {
+                let _drain =
+                    crate::Profiling::zone!("texture events: take drain", "{}", unread.len());
+                for late in &unread {
+                    read_late(late, true);
+                }
+            }
         }
     };
     if !remakes.is_empty() {
         let mut pending_remakes = FILLED_REMAKES.lock().unwrap_or_else(|e| e.into_inner());
+        mirrors.reserve(remakes.len());
         for handle in remakes {
             pending_remakes.insert(handle);
             mirrors.push(handle);
@@ -512,22 +548,26 @@ pub(crate) fn take() -> Option<Drained> {
     }
     add(DRAINS, 1);
     let mut uploads = Vec::with_capacity(pending.len());
+    let mut total_copies = 0u64;
     for p in pending {
         let late = p.late;
         late.hosted.queued.fetch_sub(1, Relaxed);
         let from = match std::mem::replace(&mut *late.state(), Bytes::Dropped) {
-            Bytes::Read(Some((buffer, offset)), _) => Some((buffer, offset, late.shape.clone())),
+            Bytes::Read(Some((buffer, offset)), _) => Some((buffer, offset, Arc::clone(&late.shape))),
             _ => None,
         };
         if let Some((_, _, shape)) = &from
             && let Some(Some(f)) = shape.footprints.get()
         {
-            add(COPIES, f.parts.len() as u64);
+            total_copies += f.parts.len() as u64;
         }
         uploads.push(Upload {
-            hosted: late.hosted.clone(),
+            hosted: Arc::clone(&late.hosted),
             from,
         });
+    }
+    if total_copies != 0 {
+        add(COPIES, total_copies);
     }
     Some(Drained {
         unbind,
@@ -536,6 +576,7 @@ pub(crate) fn take() -> Option<Drained> {
     })
 }
 
-pub(crate) fn shader_read() -> D3D12_RESOURCE_STATES {
+#[inline(always)]
+pub(crate) const fn shader_read() -> D3D12_RESOURCE_STATES {
     SHADER_READ
 }

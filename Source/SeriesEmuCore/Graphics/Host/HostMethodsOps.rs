@@ -250,6 +250,7 @@ impl Host {
             }
             {
                 let _zone = crate::Profiling::zone!("swap chain Present");
+                wait_for_queue_slot();
                 crate::Graphics::Frame::pace_fps_cap();
                 let called = std::time::Instant::now();
                 presented(p.swap_chain.Present(0, present_flags()));
@@ -282,6 +283,7 @@ impl Host {
                 Ordering::Relaxed,
             );
             let buffers = swap_buffer_count();
+            LATENCY_WAITABLE.store(crate::Graphics::DlssFrameGen::asked() == 0, Ordering::Relaxed);
             let desc = DXGI_SWAP_CHAIN_DESC1 {
                 Width: width,
                 Height: height,
@@ -306,6 +308,16 @@ impl Host {
                 )?
                 .cast::<IDXGISwapChain3>()?;
             crate::Graphics::Hdr::apply_swap_chain(&swap_chain, format);
+            if LATENCY_WAITABLE.load(Ordering::Relaxed) {
+                match swap_chain.SetMaximumFrameLatency(QUEUED_FRAMES) {
+                    Ok(()) => {
+                        let handle = swap_chain.GetFrameLatencyWaitableObject();
+                        LATENCY_HANDLE.store(handle.0 as usize, Ordering::Relaxed);
+                        tracing::info!(frames = QUEUED_FRAMES, "swap chain: queue held short");
+                    }
+                    Err(e) => tracing::warn!(error = %e, "swap chain: queue length not set"),
+                }
+            }
 
             let associated = swap_chain
                 .GetParent::<IDXGIFactory1>()

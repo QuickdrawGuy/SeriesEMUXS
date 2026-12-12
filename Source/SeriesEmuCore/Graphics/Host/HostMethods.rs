@@ -331,10 +331,48 @@ pub(in crate::Graphics::Host) fn meter_async_on() -> bool {
 pub(in crate::Graphics::Host) static TEARING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(in crate::Graphics::Host) fn swap_chain_flags() -> DXGI_SWAP_CHAIN_FLAG {
-    if TEARING.load(Ordering::Relaxed) {
+    let tearing = if TEARING.load(Ordering::Relaxed) {
         DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING
     } else {
         DXGI_SWAP_CHAIN_FLAG(0)
+    };
+    if LATENCY_WAITABLE.load(Ordering::Relaxed) {
+        tearing | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
+    } else {
+        tearing
+    }
+}
+
+/// Frames the swap chain lets queue ahead of the screen when the queue is ours to keep
+/// (the driver's own default is 3; each one more is a frame more of input latency).
+pub(in crate::Graphics::Host) const QUEUED_FRAMES: u32 = 2;
+
+/// Longest wait for a queue slot before presenting anyway (a lost or stalled present
+/// must not hold the frame forever).
+const QUEUE_WAIT_MS: u32 = 50;
+
+/// The swap chain was made with a frame-latency wait of ours: set once, before it is
+/// made, and kept for its life (its flags may not change on a resize). Not with frame
+/// generation, whose own pacing and Reflex keep that queue.
+pub(in crate::Graphics::Host) static LATENCY_WAITABLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// The swap chain's frame-latency handle, signalled when a queue slot is free (0: none).
+pub(in crate::Graphics::Host) static LATENCY_HANDLE: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Waits until the screen has taken enough frames that one more stays within
+/// [`QUEUED_FRAMES`]: the frame is shown sooner after it was made instead of waiting
+/// behind older ones. Skipped while frame generation is on (it paces itself).
+pub(in crate::Graphics::Host) fn wait_for_queue_slot() {
+    let handle = LATENCY_HANDLE.load(Ordering::Relaxed);
+    if handle == 0 || crate::Graphics::DlssFrameGen::asked() > 0 {
+        return;
+    }
+    let _zone = crate::Profiling::zone!("swap chain: wait for a queue slot");
+    // SAFETY: the swap chain's own waitable handle, alive as long as the swap chain.
+    unsafe {
+        WaitForSingleObject(HANDLE(handle as *mut _), QUEUE_WAIT_MS);
     }
 }
 

@@ -282,6 +282,23 @@ impl LauncherApp {
         ) {
             self.cfg.fps_cap = v;
         }
+        let fg_needs = fg_ok && self.cfg.fg_times >= 2;
+        let reflex_note = if fg_needs {
+            "On while frame generation is on: it needs Reflex."
+        } else {
+            "Lower input latency on NVIDIA cards."
+        };
+        if let Some(v) = self.cycle(
+            ui,
+            slot,
+            "NVIDIA Reflex",
+            reflex_note,
+            !fg_needs,
+            self.cfg.reflex || fg_needs,
+            &[(false, "Off"), (true, "On")],
+        ) {
+            self.cfg.reflex = v;
+        }
     }
 
     pub(in crate::Launcher) fn graphics_page(&mut self, ui: &mut egui::Ui, slot: &mut usize) {

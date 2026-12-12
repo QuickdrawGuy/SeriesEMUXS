@@ -172,10 +172,8 @@ static LAST_TITLE_INTERVAL_NS: AtomicU64 = AtomicU64::new(16_667_000);
 
 pub fn set_menu_uncapped(mode: Option<bool>) {
     let raw = match mode {
-        Some(true) => {
-            FPS_CAP_NS.store(0, Ordering::Relaxed);
-            MENU_UNCAPPED
-        }
+        // "Uncapped" lifts the title's own cap; the launcher's FPS cap still holds.
+        Some(true) => MENU_UNCAPPED,
         Some(false) => MENU_FOLLOW_TITLE,
         None => MENU_DEFAULT,
     };
@@ -200,7 +198,7 @@ pub fn set_menu_uncapped(mode: Option<bool>) {
 
 fn effective_interval(asked_by_title: Duration) -> Duration {
     match MENU_PACING.load(Ordering::Relaxed) {
-        MENU_UNCAPPED => return Duration::ZERO,
+        MENU_UNCAPPED => return fps_cap_interval().unwrap_or(Duration::ZERO),
         MENU_FOLLOW_TITLE => return fps_cap_interval().unwrap_or(asked_by_title),
         _ => {}
     }
