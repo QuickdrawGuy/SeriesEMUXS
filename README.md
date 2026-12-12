@@ -9,8 +9,7 @@ Experimental Xbox Series (Scarlett / GDK) runtime and GPU translation layer for 
 ---
 
 ## Showcase
-<img width="958" height="616" alt="asd" src="https://github.com/user-attachments/assets/e092fff7-2033-4ef3-a628-08456d3b7f29" />
-
+<img width="800" height="600" alt="Screenshot 2026-12-12 224732" src="https://github.com/user-attachments/assets/836c758b-be7b-47f4-9772-3741c7972b26" />
 
 
 ## Architecture & Scope
