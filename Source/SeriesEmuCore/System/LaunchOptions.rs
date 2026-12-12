@@ -31,6 +31,8 @@ pub enum LaunchOption
     MouseSensitivity,
     /// Frames drawn per second at most: 30 or 60, or 0 for no cap.
     FpsCap,
+    /// NVIDIA Reflex: "1" on (the default), "0" off. Frame generation keeps it on.
+    Reflex,
 }
 
 static TABLE: RwLock<Option<HashMap<LaunchOption, String>>> = RwLock::new(None);

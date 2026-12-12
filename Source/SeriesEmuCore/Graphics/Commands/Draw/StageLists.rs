@@ -1,7 +1,7 @@
 use super::*;
 
 impl State {
-pub(in crate::Graphics::Commands::Draw) fn stage_lists(
+    pub(in crate::Graphics::Commands::Draw) fn stage_lists(
         &mut self,
         list: &HostList,
         t: &crate::Graphics::Pipeline::Translated,
@@ -51,6 +51,7 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
         if !t.host.half_views.is_empty() {
             crate::Graphics::Halves::add(crate::Graphics::Halves::N::Binds, 1);
         }
+
         for table_plan in &plan.tables {
             let slot = table_plan.slot;
             let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
@@ -90,16 +91,16 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
                 &table_plan.halves
             } else {
                 selected.clear();
-                selected.extend(table_plan.indexed.iter().map(|index| {
+                selected.reserve(table_plan.indexed.len() + table_plan.halves.len());
+                for index in &table_plan.indexed {
                     let constant = self.user_value(
                         compute,
                         index.constant_slot,
                         RootType::Constants,
                         index.constant_dword,
                     );
-
-                    index.byte_offset.wrapping_add(constant << index.shift) / 32
-                }));
+                    selected.push(index.byte_offset.wrapping_add(constant << index.shift) >> 5);
+                }
                 selected.extend_from_slice(&table_plan.halves);
                 selected.sort_unstable();
                 selected.dedup();
@@ -135,6 +136,7 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
             crate::Graphics::CpuCost::ended(crate::Graphics::CpuCost::VIEW_FILL, at_fill);
             self.lent = Some(std::mem::replace(self.built_mut(compute, at), built));
             stood?;
+
             let reach = (table_plan.named.len() as u32).max(picks.last().map_or(0, |&k| k + 1));
 
             twins.clear();
@@ -145,28 +147,24 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
             let len = built.words.len();
 
             viewed.clear();
-            viewed.extend(
-                built
-                    .bytes
-                .iter()
-                .filter(|&&k| {
-                    let slot = table_plan
+            for &k in &built.bytes {
+                let in_plan = table_plan.every_slot
+                    || table_plan
                         .slot_bits
-                        .get(k as usize / 64)
-                        .is_some_and(|w| w & 1 << (k % 64) != 0);
-                    (table_plan.every_slot || slot) && reads.has(k)
-                })
-                    .filter_map(|&k| {
-                        Some((
-                            k,
-                            entry_kind(
-                                *built
-                                    .entries
-                                    .get(usize::from(*built.at.get(k as usize)?).checked_sub(1)?)?,
-                            ),
-                        ))
-                    }),
-            );
+                        .get((k as usize) >> 6)
+                        .is_some_and(|w| (w & (1u64 << (k & 63))) != 0);
+                if in_plan
+                    && reads.has(k)
+                    && let Some(idx) = built
+                        .at
+                        .get(k as usize)
+                        .and_then(|&slot_idx| usize::from(slot_idx).checked_sub(1))
+                    && let Some(&entry) = built.entries.get(idx)
+                {
+                    viewed.push((k, entry_kind(entry)));
+                }
+            }
+
             if twins.is_empty() && viewed.is_empty() && reach as usize <= len {
                 starts.push(Placed {
                     slot,
@@ -186,20 +184,26 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
                     );
                 }
                 let start = words.len();
+                let new_len = len.max(reach as usize);
+                words.reserve(new_len);
                 words.extend_from_slice(&built.words);
-                words.resize(start + len.max(reach as usize), host.title_null());
+                words.resize(start + new_len, host.title_null());
 
                 kinds.clear();
-                kinds.extend(twins.iter().map(|(k, ..)| {
-                    built
-                        .entries
-                        .iter()
-                        .find(|&&e| e & crate::Graphics::TableFill::INDEX == *k)
-                        .map(|&e| entry_kind(e))
-                }));
                 if !twins.is_empty() {
+                    kinds.reserve(twins.len());
+                    for (k, ..) in twins.iter() {
+                        let kind = built
+                            .at
+                            .get(*k as usize)
+                            .and_then(|&slot_idx| usize::from(slot_idx).checked_sub(1))
+                            .and_then(|idx| built.entries.get(idx))
+                            .map(|&e| entry_kind(e));
+                        kinds.push(kind);
+                    }
                     crate::Graphics::Halves::add(crate::Graphics::Halves::N::Fresh, 1);
                 }
+
                 let at_writes = crate::Graphics::CpuCost::started();
                 for ((k, view, twin), kind) in twins.iter().zip(kinds.iter()) {
                     let Some(kind) = kind else {
@@ -210,16 +214,16 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
                         *w = word;
                     }
                 }
-                if table_plan.every_slot {
+                if table_plan.every_slot && !viewed.is_empty() {
                     crate::Graphics::TableFill::add(
                         crate::Graphics::TableFill::N::ByteViewsEvery,
                         viewed.len() as u64,
                     );
                 }
-                for (k, kind) in viewed.iter() {
+                for &(k, kind) in viewed.iter() {
                     let word =
-                        self.view_entry(list, host, heap_key, table + u64::from(*k) * 32, *kind)?;
-                    if let Some(w) = words.get_mut(start + *k as usize) {
+                        self.view_entry(list, host, heap_key, table + (u64::from(k) << 5), kind)?;
+                    if let Some(w) = words.get_mut(start + k as usize) {
                         *w = word;
                     }
                 }
@@ -232,7 +236,6 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
                     offset: 0,
                 });
             }
-
         }
 
         let lone = starts.is_empty();
@@ -251,7 +254,8 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
             let (chunk, offset) = self.put(list, heap_key, host, words)?;
             for p in starts.iter_mut() {
                 if let Source::Own(start) = p.source {
-                    (p.chunk, p.offset) = (chunk, offset + start as u64 * 4);
+                    p.chunk = chunk;
+                    p.offset = offset + ((start as u64) << 2);
                 }
             }
         }
@@ -262,30 +266,35 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
             .unwrap_or(&starts[0])
             .chunk;
         for _ in 0..3 {
-            let away: usize = starts
-                .iter()
-                .filter(|p| p.chunk != target)
-                .map(|p| p.len)
-                .sum();
+            let mut away = 0usize;
+            for p in starts.iter() {
+                if p.chunk != target {
+                    away += p.len;
+                }
+            }
             if away == 0 {
                 break;
             }
             let (chunk, offset, to) = self.place(list, heap_key, host, away)?;
-            let mut at = 0;
-            for p in starts.iter_mut().filter(|p| p.chunk != target) {
+            let mut at = 0usize;
+            for p in starts.iter_mut() {
+                if p.chunk == target {
+                    continue;
+                }
                 {
                     let from: &[u32] = match p.source {
                         Source::Table(table) => &self.built_ref(compute, table).words,
                         Source::Own(start) => &words[start..start + p.len],
                     };
-                    // SAFETY: room for `away` words at `to`, of the list's
-
+                    // SAFETY: `to` has room for `away` dwords in the list's scratch memory.
                     unsafe { std::ptr::copy_nonoverlapping(from.as_ptr(), to.add(at), p.len) };
                 }
-                (p.chunk, p.offset) = (chunk, offset + at as u64 * 4);
+                p.chunk = chunk;
+                p.offset = offset + ((at as u64) << 2);
                 if let Source::Table(table) = p.source {
                     let built = self.built_mut(compute, table);
-                    (built.chunk, built.offset) = (p.chunk, p.offset);
+                    built.chunk = p.chunk;
+                    built.offset = p.offset;
                     crate::Graphics::TableFill::add(crate::Graphics::TableFill::N::Copied, 1);
                 }
                 at += p.len;
@@ -301,10 +310,11 @@ pub(in crate::Graphics::Commands::Draw) fn stage_lists(
             }
         };
         if !lone {
-            made.extend(starts.iter().map(|p| (p.slot, (p.offset * 8) as u32)));
+            made.reserve(starts.len());
+            for p in starts.iter() {
+                made.push((p.slot, (p.offset << 3) as u32));
+            }
         }
         Some(host.gpu_handle(view))
     }
-
-    
 }

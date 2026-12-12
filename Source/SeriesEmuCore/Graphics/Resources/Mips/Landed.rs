@@ -78,25 +78,30 @@ pub(in crate::Graphics::Resources::Mips) fn let_go(store: &mut Store, r: &Record
     trim
 }
 
-pub unsafe extern "system" fn view(resource: *const [u32; 14], desc: *const [u32; 16], slot: u64) {
+pub unsafe extern "system" fn view(
+    resource: *const [u32; 14],
+    desc: *const [u32; 16],
+    slot: u64,
+) {
     if resource.is_null() || desc.is_null() {
         premise(UNKNOWN, || "a view of a handle with no description".into());
         return;
     }
-    // SAFETY: the caller's descriptions.
+    // SAFETY: caller provides valid descriptor descriptions.
     let (resource, desc) = unsafe { (resource.read_unaligned(), desc.read_unaligned()) };
     view_of(&resource, &desc, slot, false);
 }
 
 pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_device: bool) {
     let _zone = crate::Profiling::zone_fine!("mips: a view of a handle");
-    let handle = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+    let handle = u64::from(desc[10]) | (u64::from(desc[11]) << 32);
     add(if via_device { VIEWS_DEVICE } else { VIEWS }, 1);
     let first = crate::Graphics::Resource::first_mip(desc);
+    let key = crate::Graphics::Resource::placed_desc_key(resource);
     with_mips(|m| match record(m, handle) {
         Err(kind) => premise(kind, || format!("a view of {handle:#x} at slot {slot:#x}")),
         Ok(r) => {
-            if crate::Graphics::Resource::placed_desc_key(resource) != r.key {
+            if key != r.key {
                 let (texinfo, class) = (r.range.texinfo, r.range.class);
                 premise(OTHER_DESC, || {
                     format!(
@@ -106,7 +111,6 @@ pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_dev
                     )
                 });
             }
-
             if let Some((shown, ..)) = r.shown
                 && first < shown
                 && r.changes.iter().any(|c| c.first <= first)
@@ -126,12 +130,11 @@ pub(crate) fn view_of(resource: &[u32; 14], desc: &[u32; 16], slot: u64, via_dev
 
 pub enum Destination {
     Title,
-
     Buffer(Hold),
-
     Refused,
 }
 
+#[inline]
 pub fn destination(at: usize, len: usize) -> Destination {
     if is_handle(at as u64) {
         premise(OUTSIDE, || {
@@ -152,7 +155,7 @@ pub fn destination(at: usize, len: usize) -> Destination {
         let after = m.buffers.range(at..end).next().filter(|&(&a, _)| a > at);
         match (before, after) {
             (Some((&a, b)), None) if end <= a + b.memory.len => Some(Destination::Buffer(Hold {
-                memory: b.memory.clone(),
+                memory: Arc::clone(&b.memory),
                 from: at - a,
                 len,
             })),
@@ -168,15 +171,40 @@ pub fn destination(at: usize, len: usize) -> Destination {
     })
 }
 
-pub(in crate::Graphics::Resources::Mips) fn cover(landed: &mut BTreeMap<usize, usize>, from: usize, to: usize) -> (usize, bool) {
-    let joined: Vec<(usize, usize)> = landed
-        .range(..=to)
-        .rev()
-        .take_while(|&(_, &end)| end >= from)
-        .map(|(&s, &e)| (s, e))
-        .collect();
-    let (mut start, mut end, mut before, mut twice) = (from, to, 0, false);
-    for (s, e) in joined {
+pub(in crate::Graphics::Resources::Mips) fn cover(
+    landed: &mut BTreeMap<usize, usize>,
+    from: usize,
+    to: usize,
+) -> (usize, bool) {
+    const INLINE: usize = 8;
+    let mut stack = [(0usize, 0usize); INLINE];
+    let mut stack_len = 0usize;
+    let mut heap: Vec<(usize, usize)> = Vec::new();
+
+    for (&s, &e) in landed.range(..=to).rev() {
+        if e < from {
+            break;
+        }
+        if heap.is_empty() && stack_len < INLINE {
+            stack[stack_len] = (s, e);
+            stack_len += 1;
+        } else {
+            if heap.is_empty() {
+                heap.reserve(INLINE * 2);
+                heap.extend_from_slice(&stack[..stack_len]);
+            }
+            heap.push((s, e));
+        }
+    }
+
+    let joined: &[(usize, usize)] = if heap.is_empty() {
+        &stack[..stack_len]
+    } else {
+        &heap
+    };
+
+    let (mut start, mut end, mut before, mut twice) = (from, to, 0usize, false);
+    for &(s, e) in joined {
         landed.remove(&s);
         twice |= s < to && e > from;
         before += e - s;
@@ -273,8 +301,10 @@ pub fn landed(into: Destination, ok: bool) {
         let c = r.changes.iter_mut().find(|c| c.id == id)?;
         c.read_failed |= b.failed;
         if let (Some(shape), Some(hosted), false) =
-            (c.shape.clone(), c.hosted.clone(), c.read_failed)
+            (c.shape.as_ref(), c.hosted.as_ref(), c.read_failed)
         {
+            let shape = Arc::clone(shape);
+            let hosted = Arc::clone(hosted);
             let image = (r.range.shifted && c.first > 0)
                 .then(|| (shifted_layout(&r.key, c.first), c.first));
             return Some((
@@ -313,7 +343,7 @@ pub fn landed(into: Destination, ok: bool) {
         }
         None => None,
     };
-    // SAFETY: every byte of it has landed.
+    // SAFETY: all bytes of `b.memory` have landed.
     let bytes = unsafe { b.memory.bytes() };
     let (id, d, shape, new, origin) = match work {
         Work::Check(check, image) => {
@@ -329,7 +359,6 @@ pub fn landed(into: Destination, ok: bool) {
                 DETILED_BYTES,
                 true,
             );
-
             compare(&check, handle, &d.hashes);
             return;
         }
@@ -409,15 +438,10 @@ pub(in crate::Graphics::Resources::Mips) const PLACEMENT: u64 = 512;
 
 pub(in crate::Graphics::Resources::Mips) struct Detiled {
     pub(in crate::Graphics::Resources::Mips) upload: Option<Op>,
-
     pub(in crate::Graphics::Resources::Mips) base: *const u8,
-
     pub(in crate::Graphics::Resources::Mips) done: Vec<(u32, u32)>,
-
     pub(in crate::Graphics::Resources::Mips) misplaced: bool,
-
     pub(in crate::Graphics::Resources::Mips) cpu: Vec<(u32, Vec<u8>)>,
-
     pub(in crate::Graphics::Resources::Mips) hashes: Vec<((u32, u32), u64)>,
 }
 
@@ -428,21 +452,31 @@ pub(in crate::Graphics::Resources::Mips) unsafe fn piece_hash(
     row_bytes: u64,
 ) -> u64 {
     let mut h = blake3::Hasher::new();
-    let (rows, pitch) = (rows as usize, f.Footprint.RowPitch as usize);
-    for row in 0..f.Footprint.Depth as usize * rows {
-        // SAFETY: the caller's.
-        h.update(unsafe {
-            std::slice::from_raw_parts(
-                data.add(f.Offset as usize + row * pitch),
-                row_bytes as usize,
-            )
-        });
+    let (rows, pitch, row_bytes) = (
+        rows as usize,
+        f.Footprint.RowPitch as usize,
+        row_bytes as usize,
+    );
+    let total_rows = f.Footprint.Depth as usize * rows;
+    let base = f.Offset as usize;
+    if pitch == row_bytes {
+        // SAFETY: contiguous footprint rows within upload buffer.
+        h.update(unsafe { std::slice::from_raw_parts(data.add(base), total_rows * row_bytes) });
+    } else {
+        for row in 0..total_rows {
+            // SAFETY: caller guarantees valid footprint rows.
+            h.update(unsafe { std::slice::from_raw_parts(data.add(base + row * pitch), row_bytes) });
+        }
     }
     let bytes = h.finalize();
     u64::from_le_bytes(bytes.as_bytes()[..8].try_into().expect("eight bytes"))
 }
 
-pub(in crate::Graphics::Resources::Mips) fn shifted_layout(key: &[u32; 14], first: u32) -> Option<crate::Codecs::Texture::Layout> {
+#[inline]
+pub(in crate::Graphics::Resources::Mips) fn shifted_layout(
+    key: &[u32; 14],
+    first: u32,
+) -> Option<crate::Codecs::Texture::Layout> {
     let mut k = *key;
     let width = ((u64::from(k[5]) << 32) | u64::from(k[4])) >> (first & 0x3F);
     k[4] = width as u32;
@@ -453,7 +487,12 @@ pub(in crate::Graphics::Resources::Mips) fn shifted_layout(key: &[u32; 14], firs
     crate::Graphics::Resource::placed_layout(&k)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn place(layout: &crate::Codecs::Texture::Layout, level: u32, slice: u32) -> (u64, u64) {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) fn place(
+    layout: &crate::Codecs::Texture::Layout,
+    level: u32,
+    slice: u32,
+) -> (u64, u64) {
     let m = &layout.mips[level as usize];
     let start = u64::from(slice) * layout.slice_size + m.offset;
     let extent = match m.tail {
@@ -463,7 +502,13 @@ pub(in crate::Graphics::Resources::Mips) fn place(layout: &crate::Codecs::Textur
     (start, start + extent)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn subresource(shape: &Shape, hosted: &Hosted, level: u32, slice: u32) -> Option<u32> {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) fn subresource(
+    shape: &Shape,
+    hosted: &Hosted,
+    level: u32,
+    slice: u32,
+) -> Option<u32> {
     let (base, held) = shape.levels();
     if level < held.max(base) {
         return None;
@@ -478,6 +523,7 @@ pub(in crate::Graphics::Resources::Mips) fn subresource(shape: &Shape, hosted: &
     (level - base < mips && slice < slices).then_some(slice * mips + level - base)
 }
 
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn footprint(
     d: &D3D12_RESOURCE_DESC,
     sub: u32,
@@ -485,7 +531,7 @@ pub(in crate::Graphics::Resources::Mips) fn footprint(
     let host = crate::Graphics::Host::host()?;
     let mut footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
     let (mut rows, mut row_bytes, mut bytes) = (0u32, 0u64, 0u64);
-    // SAFETY: outputs for one subresource.
+    // SAFETY: valid outputs for one subresource.
     unsafe {
         host.device.GetCopyableFootprints(
             d,

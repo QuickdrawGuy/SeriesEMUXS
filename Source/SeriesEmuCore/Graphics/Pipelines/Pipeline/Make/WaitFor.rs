@@ -105,7 +105,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn pipeline_wait_once() -> bo
     })
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline::Make) const DEFAULT_PIPELINE_WAIT_MS: u64 = 2;
+pub(in crate::Graphics::Pipelines::Pipeline::Make) const DEFAULT_PIPELINE_WAIT_MS: u64 = 3;
 
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
     match raw {

@@ -1,65 +1,91 @@
 use super::*;
 
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Release};
+
+pub(in crate::Graphics::Resources::Mips) static HAS_KEPT: AtomicBool = AtomicBool::new(false);
+pub(in crate::Graphics::Resources::Mips) static LAST_TRIM_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);
+
+#[cold]
+#[inline(never)]
+fn query_total_physical_ram() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain POD struct zero-initialized with `dwLength` set.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: valid sized `MEMORYSTATUSEX` pointer.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
+        m.ullTotalPhys
+    } else {
+        0
+    }
+}
+
+#[inline(always)]
 pub(in crate::Graphics::Resources::Mips) fn total_physical_ram() -> u64 {
     static TOTAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *TOTAL.get_or_init(|| {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-        // SAFETY: plain data filled by the Win32 call.
-        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        // SAFETY: sized structure.
-        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
-            m.ullTotalPhys
-        } else {
-            0
-        }
-    })
+    *TOTAL.get_or_init(query_total_physical_ram)
 }
 
+#[cold]
+#[inline(never)]
+fn query_available_physical_ram() -> u64 {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    // SAFETY: plain POD struct zero-initialized with `dwLength` set.
+    let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
+    m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
+    // SAFETY: valid sized `MEMORYSTATUSEX` pointer.
+    if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
+        m.ullAvailPhys
+    } else {
+        0
+    }
+}
+
+#[inline(always)]
 pub(in crate::Graphics::Resources::Mips) fn available_physical_ram() -> u64 {
     static AVAIL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *AVAIL.get_or_init(|| {
-        use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-        // SAFETY: plain data filled by the Win32 call.
-        let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
-        m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-        // SAFETY: sized structure.
-        if unsafe { GlobalMemoryStatusEx(&mut m) } != 0 {
-            m.ullAvailPhys
-        } else {
-            0
-        }
-    })
+    *AVAIL.get_or_init(query_available_physical_ram)
 }
 
-/// host ram floor mb: bytes of the machine's free RAM the kept textures may not
-/// eat into. Unset or 0 leaves the cap as it is; the host's own free memory then decides
-/// how much of the cap this run may use.
+#[cold]
+#[inline(never)]
+fn init_host_ram_floor() -> u64 {
+    Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(0, |mb| mb.saturating_mul(1 << 20))
+}
+
+/// Host RAM floor in bytes that kept textures may not eat into.
+#[inline(always)]
 pub(in crate::Graphics::Resources::Mips) fn host_ram_floor() -> u64 {
     static FLOOR: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *FLOOR.get_or_init(|| {
-        Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok())
-            .map_or(0, |mb| mb.saturating_mul(1 << 20))
-    })
+    *FLOOR.get_or_init(init_host_ram_floor)
 }
 
-pub(in crate::Graphics::Resources::Mips) fn kept_bytes_cap_for(total_phys: u64, vram_budget: u64) -> u64 {
+#[inline]
+pub(in crate::Graphics::Resources::Mips) fn kept_bytes_cap_for(
+    total_phys: u64,
+    vram_budget: u64,
+) -> u64 {
     let base = kept_bytes_cap_base(total_phys, vram_budget);
-    // kept mips mb: the whole cap by hand, for a machine whose RAM the table above
-    // reads wrong. 0 keeps no texture.
     let asked = Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map_or(base, |mb| mb.saturating_mul(1 << 20));
-    match host_ram_floor() {
-        floor if floor > 0 => asked.min(available_physical_ram().saturating_sub(floor)),
-        _ => asked,
+    let floor = host_ram_floor();
+    if floor > 0 {
+        asked.min(available_physical_ram().saturating_sub(floor))
+    } else {
+        asked
     }
 }
 
-pub(in crate::Graphics::Resources::Mips) fn kept_bytes_cap_base(total_phys: u64, vram_budget: u64) -> u64 {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) const fn kept_bytes_cap_base(
+    total_phys: u64,
+    vram_budget: u64,
+) -> u64 {
     const GIB: u64 = 1 << 30;
     const SMALL_VRAM: u64 = 7680 << 20;
     const MID_VRAM: u64 = 11 << 30;
@@ -79,10 +105,13 @@ pub(in crate::Graphics::Resources::Mips) fn kept_bytes_cap_base(total_phys: u64,
     } else {
         1024 << 20
     };
-    vram_cap.min(ram_cap)
+    if vram_cap < ram_cap { vram_cap } else { ram_cap }
 }
 
-pub(in crate::Graphics::Resources::Mips) fn emergency_trim_cap_for(vram_budget: u64) -> usize {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) const fn emergency_trim_cap_for(
+    vram_budget: u64,
+) -> usize {
     const LOW_VRAM_BUDGET: u64 = 10 << 30;
     const EMERGENCY_LOW_VRAM: usize = 96;
     const EMERGENCY_DEFAULT: usize = 128;
@@ -93,8 +122,21 @@ pub(in crate::Graphics::Resources::Mips) fn emergency_trim_cap_for(vram_budget: 
     }
 }
 
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn trim_store() {
+    if !HAS_KEPT.load(Acquire) {
+        return;
+    }
     let frame = crate::Graphics::Frame::current();
+    if LAST_TRIM_FRAME.load(Relaxed) == frame {
+        return;
+    }
+    trim_store_slow(frame);
+}
+
+#[cold]
+#[inline(never)]
+fn trim_store_slow(frame: u64) {
     let should_look = with_mips(|m| !m.store.kept.is_empty() && m.store.looked != frame);
     if !should_look {
         return;
@@ -111,15 +153,21 @@ pub(in crate::Graphics::Resources::Mips) fn trim_store() {
     drop(evicted);
 }
 
+#[inline]
 pub(crate) fn kept_bytes() -> u64 {
+    if !HAS_KEPT.load(Acquire) {
+        return 0;
+    }
     with_mips(|m| m.store.kept_bytes)
 }
 
+#[inline(always)]
 pub(crate) fn submission() {
     trim_store();
 }
 
-pub(in crate::Graphics::Resources::Mips) fn kept_check() -> bool {
+#[inline(always)]
+pub(in crate::Graphics::Resources::Mips) const fn kept_check() -> bool {
     false
 }
 
@@ -127,10 +175,14 @@ pub(in crate::Graphics::Resources::Mips) const DIFFERENCES_SAID: u64 = 8;
 
 pub(in crate::Graphics::Resources::Mips) static DIFFERENCES: AtomicU64 = AtomicU64::new(0);
 
-pub(in crate::Graphics::Resources::Mips) fn compare(check: &Check, handle: u64, hashes: &[((u32, u32), u64)]) {
+pub(in crate::Graphics::Resources::Mips) fn compare(
+    check: &Check,
+    handle: u64,
+    hashes: &[((u32, u32), u64)],
+) {
+    let expected_map = check.expected.as_ref();
     for &((level, slice), hash) in hashes {
-        let Some(&(expected, kind, shifted)) =
-            check.expected.as_ref().and_then(|e| e.get(&(level, slice)))
+        let Some(&(expected, kind, shifted)) = expected_map.and_then(|e| e.get(&(level, slice)))
         else {
             add(CHECK_UNCOMPARED, 1);
             continue;
@@ -147,7 +199,9 @@ pub(in crate::Graphics::Resources::Mips) fn compare(check: &Check, handle: u64, 
                 check.name, check.kind, check.shifted
             )
         };
-        if DIFFERENCES.fetch_add(1, Relaxed) < DIFFERENCES_SAID {
+        if DIFFERENCES.load(Relaxed) < DIFFERENCES_SAID
+            && DIFFERENCES.fetch_add(1, Relaxed) < DIFFERENCES_SAID
+        {
             tracing::debug!("kept mip textures: the check: {}", what());
         }
         premise(KEPT_DIFFERENT, what);
@@ -157,9 +211,7 @@ pub(in crate::Graphics::Resources::Mips) fn compare(check: &Check, handle: u64, 
 #[derive(Clone, Copy, Debug)]
 pub struct Loaded {
     pub texture: usize,
-
     pub desc: [u32; 14],
-
     pub memory: usize,
     pub size: u64,
 }
@@ -167,22 +219,18 @@ pub struct Loaded {
 pub(in crate::Graphics::Resources::Mips) struct Loading {
     pub(in crate::Graphics::Resources::Mips) field: bool,
     pub(in crate::Graphics::Resources::Mips) told: bool,
-
     pub(in crate::Graphics::Resources::Mips) objects: u32,
-
     pub(in crate::Graphics::Resources::Mips) unsent: Option<Unsent>,
     pub(in crate::Graphics::Resources::Mips) sent: bool,
 }
 
 pub(in crate::Graphics::Resources::Mips) struct Unsent {
     pub(in crate::Graphics::Resources::Mips) _buffer: ID3D12Resource,
-
     pub(in crate::Graphics::Resources::Mips) base: *const u8,
     pub(in crate::Graphics::Resources::Mips) copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
 }
 
-// SAFETY: the mapping of a live upload buffer the card only reads; it is
-
+// SAFETY: mapping of a live upload buffer read only by the GPU.
 unsafe impl Send for Unsent {}
 
 pub fn hand_out_loaded(l: &Loaded) -> u64 {
@@ -220,11 +268,11 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             sent: false,
         })),
     };
-    let mut ops = Vec::new();
+    let mut upload_op: Option<Op> = None;
+    let mut shows_op: Option<Op> = None;
     match (&shape, &hosted) {
         (Some(shape), Some(hosted)) if l.memory != 0 && l.size != 0 => {
-            // SAFETY: the texture's bytes, which app own constructor
-
+            // SAFETY: caller provides live texture bytes for `l.size`.
             let bytes =
                 unsafe { std::slice::from_raw_parts(l.memory as *const u8, l.size as usize) };
             let mips = shape.layout().desc.mips;
@@ -245,7 +293,8 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
             } else {
                 layout.slices
             };
-            let missing = (mips * slices) as usize - d.done.len().min((mips * slices) as usize);
+            let total_pieces = (mips * slices) as usize;
+            let missing = total_pieces - d.done.len().min(total_pieces);
             if d.misplaced || missing > 0 {
                 premise(PLACE, || {
                     format!(
@@ -264,12 +313,12 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
                     copies: copies.clone(),
                 });
             }
-            ops.extend(d.upload);
-            ops.push(Op::Shows {
+            upload_op = d.upload;
+            shows_op = Some(Op::Shows {
                 handle: 0,
-                hosted: hosted.clone(),
+                hosted: Arc::clone(hosted),
             });
-            record.shown = Some((0, shape.clone(), hosted.clone()));
+            record.shown = Some((0, Arc::clone(shape), Arc::clone(hosted)));
         }
         _ => premise(PLACE, || {
             format!(
@@ -283,9 +332,8 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
         if handle == HANDLE {
             return handle;
         }
-
-        if let (Some(shape), Some(hosted)) = (&shape, &hosted)
-            && let Some(Op::Shows { handle: h, .. }) = ops.last_mut()
+        if let (Some(shape), Some(hosted), Some(Op::Shows { handle: h, .. })) =
+            (&shape, &hosted, shows_op.as_mut())
         {
             *h = handle;
             let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -293,11 +341,17 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
                 handle,
                 key,
                 0,
-                shape.clone(),
-                hosted.clone(),
+                Arc::clone(shape),
+                Arc::clone(hosted),
                 None,
             );
-            queued.extend(ops);
+            if let Some(op) = upload_op.take() {
+                queued.push(op);
+            }
+            if let Some(op) = shows_op.take() {
+                queued.push(op);
+            }
+            OPS_NONEMPTY.store(true, Release);
         }
         handle
     });
@@ -307,6 +361,7 @@ pub fn hand_out_loaded(l: &Loaded) -> u64 {
     handle
 }
 
+#[inline]
 pub fn is_loaded(handle: u64) -> bool {
     with_mips(|m| record(m, handle).is_ok_and(|r| r.loaded.is_some()))
 }
@@ -331,9 +386,7 @@ pub fn field_names(handle: u64, names: bool) {
 
 pub(crate) enum AtHandle {
     Mip,
-
     Loaded(ID3D12Resource, u32),
-
     Refused,
 }
 
@@ -370,8 +423,7 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
             return Err(AtHandle::Refused);
         }
 
-        const WRITES: [u32; 9] = [2, 3, 4, 8, 10, 20, 23, 26, 29];
-        if WRITES.contains(&layout) {
+        if matches!(layout, 2 | 3 | 4 | 8 | 10 | 20 | 23 | 26 | 29) {
             premise(LAYOUT, || {
                 format!(
                     "a resource object asked for at loaded handle {handle:#x} (texture {texinfo:#x}) in layout {layout}, \
@@ -379,7 +431,7 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
                 )
             });
         }
-        let Some((_, _, hosted)) = r.shown.clone() else {
+        let Some((_, _, hosted)) = r.shown.as_ref() else {
             premise(PLACE, || {
                 format!(
                     "a resource object asked for at loaded handle {handle:#x}, which has no texture: refused"
@@ -387,6 +439,7 @@ pub(crate) fn object_asked(handle: u64, words: &[u32; 14], layout: u32) -> AtHan
             });
             return Err(AtHandle::Refused);
         };
+        let hosted = Arc::clone(hosted);
         if let Some(l) = r.loaded.as_mut() {
             l.objects += 1;
         }
@@ -457,27 +510,35 @@ pub(crate) fn placed_arena_textures(chunks: &[(usize, usize)]) {
     }
 }
 
+static ARENA_SEEN_COUNT: AtomicUsize = AtomicUsize::new(0);
+
 pub(in crate::Graphics::Resources::Mips) fn in_chunk(address: u64, view: bool, desc: &[u32; 14]) {
     let kind = if view { "view" } else { "object" };
     premise(ARENA, || {
         format!("a texture {kind} at {address:#x}, in a resource's chunk, of description {desc:x?}")
     });
+    if ARENA_SEEN_COUNT.load(Relaxed) >= ARENA_SAID {
+        return;
+    }
     let mut seen = ARENA_SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if seen.len() < ARENA_SAID && seen.insert((view, *desc)) {
+        let len = seen.len();
+        ARENA_SEEN_COUNT.store(len, Relaxed);
         tracing::debug!(
             "mip handles: a texture {kind} in a resource's chunk of a description not seen there before \
-             (number {} of at most {ARENA_SAID} said): at {address:#x}, description {desc:x?}",
-            seen.len()
+             (number {len} of at most {ARENA_SAID} said): at {address:#x}, description {desc:x?}",
         );
     }
 }
 
 pub(in crate::Graphics::Resources::Mips) const ARENA_SAID: usize = 64;
 
-pub(in crate::Graphics::Resources::Mips) static ARENA_SEEN: Mutex<BTreeSet<(bool, [u32; 14])>> = Mutex::new(BTreeSet::new());
+pub(in crate::Graphics::Resources::Mips) static ARENA_SEEN: Mutex<BTreeSet<(bool, [u32; 14])>> =
+    Mutex::new(BTreeSet::new());
 
 pub(in crate::Graphics::Resources::Mips) const ARENA_NOTED: usize = 256;
 
+#[inline]
 pub(crate) fn sent(handle: u64) {
     with_mips(|m| {
         if let Ok(r) = record(m, handle)

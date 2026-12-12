@@ -1,7 +1,7 @@
 use super::*;
 
 impl State {
-#[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::Graphics::Commands::Draw) fn stand(
         &mut self,
         list: &HostList,
@@ -20,16 +20,19 @@ impl State {
             Described::Persistent(i) => TableFill::writes(i),
             _ => 0,
         };
+        let list_id = list.id();
+        let live_serial = self.live.serial();
         let stands = built.made
             && built.part == self.part
-            && built.list == list.id()
-            && built.live == self.live.serial()
+            && built.list == list_id
+            && built.live == live_serial
             && built.heap == heap_key
             && built.writes == writes;
 
         let in_heap = entries_in(heap, table);
         let title = |k: u32| (k < in_heap).then_some(first + k);
-        let handle = |k: u32| table + u64::from(k) * 32;
+        let handle = |k: u32| table + (u64::from(k) << 5);
+
         if !stands {
             crate::Graphics::CpuCost::stand_outcome(0);
             let layout = match described {
@@ -40,25 +43,18 @@ impl State {
                 && layout != 0
                 && built.layout == layout
                 && built.part == self.part
-                && built.list == list.id()
-                && built.live == self.live.serial()
+                && built.list == list_id
+                && built.live == live_serial
                 && built.heap == heap_key
                 && built.counts.moved == now.moved;
-            // A fill carried from another slot's recent table shares none of
-            // that table's own heap places: those belong to the other slot,
-            // which rewrites them in place when it rebuilds (and a place
-            // rewritten in this list changes draws already recorded in it, the
-            // distant water of 11 Dec). Only entries owning nothing (staged
-            // views, the null view, carried bytes) are carried from it, and
-            // none of its places is handed on to be reused.
             let mut borrowed = false;
             if !from_before
                 && layout != 0
                 && let Some(i) = self.recent[usize::from(compute)].find(
                     layout,
                     self.part,
-                    list.id(),
-                    self.live.serial(),
+                    list_id,
+                    live_serial,
                     heap_key,
                     now.moved,
                 )
@@ -73,7 +69,7 @@ impl State {
             built.entries.clear();
             built.bytes.clear();
             let count = TableFill::entries(described, &mut built.entries)?;
-            const SHAPE: u32 = TableFill::INDEX | 3 << TableFill::CLASS_SHIFT;
+            const SHAPE: u32 = TableFill::INDEX | (3 << TableFill::CLASS_SHIFT);
             let from_before = from_before
                 && count == built.count
                 && built.entries.len() == built.before.len()
@@ -81,12 +77,13 @@ impl State {
                     .entries
                     .iter()
                     .zip(&built.before)
-                    .all(|(e, old)| (e ^ old) & SHAPE == 0);
+                    .all(|(e, old)| ((e ^ old) & SHAPE) == 0);
             if !from_before {
+                let target_len = count.max(1) as usize;
                 built.words.clear();
-                built.words.resize(count.max(1) as usize, host.title_null());
+                built.words.resize(target_len, host.title_null());
                 built.at.clear();
-                built.at.resize(built.words.len(), 0);
+                built.at.resize(target_len, 0);
                 built.records.clear();
                 built.records.resize(built.entries.len(), None);
             }
@@ -96,18 +93,23 @@ impl State {
             let opened = built.counts.objects != now.objects;
 
             let mut changed = !from_before;
-            let (mut carried, mut next_bytes) = (0u64, 0);
+            let mut carried = 0u64;
+            let mut next_bytes = 0usize;
             built.found.clear();
             if from_before {
                 built.found.resize(built.words.len().div_ceil(64), 0);
             }
+
             for i in 0..built.entries.len() {
                 let e = built.entries[i];
                 let k = e & TableFill::INDEX;
-                let (record, parsed) = match title(k) {
+                let k_usize = k as usize;
+                let t = title(k);
+                let h = handle(k);
+                let (record, parsed) = match t {
                     Some(_) => {
                         let (words, parsed) =
-                            crate::Graphics::Descriptor::staged_record_words(handle(k));
+                            crate::Graphics::Descriptor::staged_record_words(h);
                         (Some(words), parsed)
                     }
                     None => (None, None),
@@ -123,7 +125,8 @@ impl State {
                     Own::Place if borrowed => was_bytes,
                     Own::Place => {
                         was_bytes
-                            || built.words[k as usize] & crate::ShaderIr::Emit::CONSTANTS_IN_HEAP != 0
+                            || (built.words[k_usize] & crate::ShaderIr::Emit::CONSTANTS_IN_HEAP)
+                                != 0
                     }
                     Own::View | Own::Refused => false,
                 };
@@ -140,16 +143,15 @@ impl State {
                         carried += 1;
                         continue;
                     }
-
                     Some(old) if !borrowed && Own::of(old) != Own::Place => {
-                        Some((Own::of(old), built.words[k as usize]))
+                        Some((Own::of(old), built.words[k_usize]))
                     }
                     _ => None,
                 };
                 if from_before {
-                    built.found[k as usize / 64] |= 1 << (k % 64);
+                    built.found[k_usize >> 6] |= 1u64 << (k & 63);
                 }
-                let entry = match title(k).and_then(|_| bytes_word(list, host, handle(k), parsed)) {
+                let entry = match t.and_then(|_| bytes_word(list, host, h, parsed)) {
                     Some(word) => {
                         built.bytes.push(k);
                         Entry {
@@ -161,20 +163,20 @@ impl State {
                     }
                     None => self.list_entry(
                         list,
-                        title(k),
+                        t,
                         host,
                         heap_key,
                         staged_here,
-                        handle(k),
+                        h,
                         parsed,
                         entry_kind(e),
                         reads.has(k),
                         kept,
                     )?,
                 };
-                changed |= entry.word != built.words[k as usize];
-                built.words[k as usize] = entry.word;
-                built.at[k as usize] = i as u16 + 1;
+                changed |= entry.word != built.words[k_usize];
+                built.words[k_usize] = entry.word;
+                built.at[k_usize] = i as u16 + 1;
                 built.records[i] = record;
                 built.entries[i] = walked(e, &entry);
             }
@@ -183,7 +185,7 @@ impl State {
                 (built.chunk, built.offset) = self.put(list, heap_key, host, &built.words)?;
             }
             (built.part, built.list, built.live, built.heap, built.writes) =
-                (self.part, list.id(), self.live.serial(), heap_key, writes);
+                (self.part, list_id, live_serial, heap_key, writes);
             (built.counts, built.count, built.layout, built.made) = (now, count, layout, true);
             built.seq = crate::Graphics::Descriptor::Stage::seq();
             built.other = crate::Graphics::Descriptor::Stage::other_moves();
@@ -207,14 +209,15 @@ impl State {
             TableFill::add(N::Carried, carried);
             TableFill::add(N::CarriesInPlace, u64::from(!changed));
         }
+
         if built.counts.moved != now.moved {
             crate::Graphics::CpuCost::stand_outcome(1);
             TableFill::add(N::Retaken, 1);
             let mut changed = false;
+            let has_bytes = !built.bytes.is_empty();
             for e in &mut built.entries {
                 let k = *e & TableFill::INDEX;
-
-                if built.bytes.contains(&k) {
+                if has_bytes && built.bytes.contains(&k) {
                     continue;
                 }
                 let word = &mut built.words[k as usize];
@@ -222,14 +225,15 @@ impl State {
                     Own::None => None,
                     own => Some((own, *word)),
                 };
+                let h = handle(k);
                 let entry = self.list_entry(
                     list,
                     title(k),
                     host,
                     heap_key,
                     staged_here,
-                    handle(k),
-                    crate::Graphics::Descriptor::staged_record(handle(k)),
+                    h,
+                    crate::Graphics::Descriptor::staged_record(h),
                     entry_kind(*e),
                     reads.has(k),
                     kept,
@@ -255,6 +259,7 @@ impl State {
             built.other = crate::Graphics::Descriptor::Stage::other_moves();
             return Some(());
         }
+
         if built.counts != now {
             let emptied =
                 (built.counts.buffers, built.counts.textures) != (now.buffers, now.textures);
@@ -286,28 +291,31 @@ impl State {
             return Some(());
         }
 
-        let mut worked = 0;
+        let mut worked = 0u64;
         let mut work = |state: &mut Self, built: &mut Built, k: u32| {
-            let i = usize::from(built.at[k as usize]) - 1;
+            let k_usize = k as usize;
+            let i = usize::from(built.at[k_usize]) - 1;
             let e = built.entries[i];
             worked += 1;
             if let Some(lasts) = state.read_entry(
                 list,
                 title(k),
-                built.words[k as usize],
+                built.words[k_usize],
                 handle(k),
                 entry_kind(e),
             ) {
-                built.entries[i] = e & !(OWED | 3 << LASTS_SHIFT) | (lasts as u32) << LASTS_SHIFT;
+                built.entries[i] =
+                    (e & !(OWED | (3 << LASTS_SHIFT))) | ((lasts as u32) << LASTS_SHIFT);
                 built.owed -= 1;
-                built.owing[k as usize / 64] &= !(1 << (k % 64));
+                built.owing[k_usize >> 6] &= !(1u64 << (k & 63));
             }
         };
-        for at in 0..built.owing.len().min(reads.bits.len()) {
+        let words_len = built.owing.len().min(reads.bits.len());
+        for at in 0..words_len {
             let mut both =
                 built.owing[at] & reads.bits[at] & !built.found.get(at).copied().unwrap_or(0);
             while both != 0 {
-                work(self, built, at as u32 * 64 + both.trailing_zeros());
+                work(self, built, ((at as u32) << 6) + both.trailing_zeros());
                 both &= both - 1;
             }
         }
@@ -316,24 +324,25 @@ impl State {
                 && built.owes(k)
                 && !built
                     .found
-                    .get(k as usize / 64)
-                    .is_some_and(|w| w & 1 << (k % 64) != 0)
+                    .get((k as usize) >> 6)
+                    .is_some_and(|w| (w & (1u64 << (k & 63))) != 0)
             {
                 work(self, built, k);
             }
         }
         built.found.clear();
-        if !stands {
-        } else if worked == 0 {
-            TableFill::add(N::Found, 1);
-        } else {
-            TableFill::add(N::Worked, 1);
-            TableFill::add(N::WorkedEntries, worked);
+        if stands {
+            if worked == 0 {
+                TableFill::add(N::Found, 1);
+            } else {
+                TableFill::add(N::Worked, 1);
+                TableFill::add(N::WorkedEntries, worked);
+            }
         }
         Some(())
     }
 
-
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn read_entry(
         &mut self,
         list: &HostList,
@@ -375,7 +384,12 @@ impl State {
         }
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn built_mut(&mut self, compute: bool, at: At) -> &mut Box<Built> {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn built_mut(
+        &mut self,
+        compute: bool,
+        at: At,
+    ) -> &mut Box<Built> {
         match at {
             At::Slot(slot) => &mut self.table_slots[usize::from(compute)][usize::from(slot)].built,
             At::Persistent(i) => {
@@ -388,6 +402,7 @@ impl State {
         }
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::Commands::Draw) fn built_ref(&self, compute: bool, at: At) -> &Built {
         match at {
             At::Slot(slot) => &self.table_slots[usize::from(compute)][usize::from(slot)].built,
@@ -395,6 +410,7 @@ impl State {
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn place(
         &mut self,
         list: &HostList,
@@ -402,14 +418,14 @@ impl State {
         host: &crate::Graphics::Descriptor::Host::HostHeap,
         n: usize,
     ) -> Option<(usize, u64, *mut u32)> {
-        let Some((buffer, offset, _, to)) = list.scratch_view(n as u64 * 4) else {
+        let Some((buffer, offset, _, to)) = list.scratch_view((n as u64) << 2) else {
             once!("draw: dropped, no scratch memory for a stage's table lists");
             return None;
         };
         let chunk = buffer.as_raw() as usize;
         if !self.list_views.contains_key(&(heap_key, chunk)) {
             let view = self.single(heap_key, host)?;
-            // SAFETY: a live buffer.
+            // SAFETY: live D3D12 scratch buffer.
             let width = unsafe { buffer.GetDesc() }.Width;
             host.raw_at(view, &buffer, 0, width);
             self.list_views.insert((heap_key, chunk), view);
@@ -417,6 +433,7 @@ impl State {
         Some((chunk, offset, to.cast()))
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn put(
         &mut self,
         list: &HostList,
@@ -426,12 +443,12 @@ impl State {
     ) -> Option<(usize, u64)> {
         let _put = PutTimer(crate::Graphics::CpuCost::started());
         let (chunk, offset, to) = self.place(list, heap_key, host, words.len())?;
-        // SAFETY: room for these words of the list's scratch memory, which
-
+        // SAFETY: `to` has room for `words.len()` dwords in scratch memory.
         unsafe { std::ptr::copy_nonoverlapping(words.as_ptr(), to, words.len()) };
         Some((chunk, offset))
     }
 
+    #[inline]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::Graphics::Commands::Draw) fn list_entry(
         &mut self,
@@ -453,6 +470,4 @@ impl State {
         crate::Graphics::CpuCost::ended(crate::Graphics::CpuCost::ENTRY, at);
         out
     }
-
-    
 }

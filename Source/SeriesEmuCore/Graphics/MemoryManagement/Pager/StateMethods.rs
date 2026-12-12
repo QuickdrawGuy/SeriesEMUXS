@@ -1,5 +1,8 @@
 use super::*;
 
+const PAGE_SHIFT: u32 = PAGE.trailing_zeros();
+const SLOT_SHIFT: u32 = SLOT.trailing_zeros();
+
 impl State {
     pub(in crate::Graphics::MemoryManagement::Pager) fn new(base: usize, pages: u32) -> State {
         State {
@@ -14,17 +17,24 @@ impl State {
         }
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn address(&self, page: u32) -> usize {
-        self.base + page as usize * PAGE
+        self.base + ((page as usize) << PAGE_SHIFT)
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn page_of(&self, address: usize) -> Option<u32> {
         let off = address.checked_sub(self.base)?;
-        let page = (off / PAGE) as u32;
+        let page = (off >> PAGE_SHIFT) as u32;
         (page < self.pages).then_some(page)
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn written(&self, page: u32, order: usize) -> bool {
+    #[inline]
+    pub(in crate::Graphics::MemoryManagement::Pager) fn written(
+        &self,
+        page: u32,
+        order: usize,
+    ) -> bool {
         let Some(f) = IN_FLIGHT.get() else {
             return false;
         };
@@ -35,7 +45,13 @@ impl State {
         written
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn give(&mut self, page: u32, order: usize, committed: u32) {
+    #[inline]
+    pub(in crate::Graphics::MemoryManagement::Pager) fn give(
+        &mut self,
+        page: u32,
+        order: usize,
+        committed: u32,
+    ) {
         if self.written(page, order) {
             self.resting.push((page, order, committed));
             add(RESTED, 1);
@@ -45,27 +61,37 @@ impl State {
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::MemoryManagement::Pager) fn settle(&mut self) {
         if self.resting.is_empty() {
             return;
         }
-        let resting = std::mem::take(&mut self.resting);
-        for (page, order, committed) in resting {
+        self.settle_slow();
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn settle_slow(&mut self) {
+        let mut write = 0usize;
+        for read in 0..self.resting.len() {
+            let (page, order, committed) = self.resting[read];
             if self.written(page, order) {
-                self.resting.push((page, order, committed));
+                self.resting[write] = (page, order, committed);
+                write += 1;
             } else {
                 self.decommit(page, committed);
                 self.buddy.give(page, order);
             }
         }
+        self.resting.truncate(write);
     }
 
     pub(in crate::Graphics::MemoryManagement::Pager) fn commit(&self, page: u32, pages: u32) -> bool {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = crate::Profiling::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
-        let (at, len) = (self.address(page), pages as usize * PAGE);
-        // SAFETY: inside the arena's reservation, which is ours.
+        let (at, len) = (self.address(page), (pages as usize) << PAGE_SHIFT);
+        // SAFETY: inside our reserved arena.
         let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
         if done.is_null() {
@@ -86,9 +112,8 @@ impl State {
         use windows_sys::Win32::System::Memory::{MEM_DECOMMIT, VirtualFree};
         let _zone = crate::Profiling::zone_fine!("streamed: arena pages decommitted");
         let started = std::time::Instant::now();
-        let (at, len) = (self.address(page), pages as usize * PAGE);
-        // SAFETY: pages of the arena's reservation that nothing is handed
-
+        let (at, len) = (self.address(page), (pages as usize) << PAGE_SHIFT);
+        // SAFETY: pages inside our reserved arena that are no longer handed out.
         let done = unsafe { VirtualFree(at as *mut _, len, MEM_DECOMMIT) } != 0;
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
         if !done {
@@ -104,14 +129,19 @@ impl State {
         COMMITTED.fetch_sub(len as u64, Relaxed);
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn block(&mut self, bytes: u64, kind: Kind) -> Option<usize> {
+    pub(in crate::Graphics::MemoryManagement::Pager) fn block(
+        &mut self,
+        bytes: u64,
+        kind: Kind,
+    ) -> Option<usize> {
         let order = order_for(bytes);
         self.settle();
         let Some(page) = self.buddy.take(order) else {
             add(REFUSED_ROOM, 1);
             return None;
         };
-        let committed = (round64k(bytes) / PAGE as u64) as u32;
+        let rounded = round64k(bytes);
+        let committed = (rounded >> PAGE_SHIFT) as u32;
         if !self.commit(page, committed) {
             self.buddy.give(page, order);
             add(REFUSED_ROOM, 1);
@@ -125,11 +155,17 @@ impl State {
                 committed,
             },
         );
-        self.counted += round64k(bytes);
+        self.counted += rounded;
         Some(self.address(page))
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn unblock(&mut self, address: usize, bytes: u64, kind: Kind, what: &str) -> Option<Block> {
+    pub(in crate::Graphics::MemoryManagement::Pager) fn unblock(
+        &mut self,
+        address: usize,
+        bytes: u64,
+        kind: Kind,
+        what: &str,
+    ) -> Option<Block> {
         let page = self
             .page_of(address)
             .filter(|&p| self.address(p) == address);
@@ -139,25 +175,32 @@ impl State {
             ));
             return None;
         };
-        if b.kind != kind || (PAGE << b.order) < round64k(bytes) as usize {
+        let rounded = round64k(bytes);
+        let span = PAGE << b.order;
+        if b.kind != kind || span < rounded as usize {
             breach(format_args!(
                 "{what}: {address:#x}+{bytes:#x} does not match the block handed out there ({:?}, {:#x} bytes); \
                  nothing is given back",
-                b.kind,
-                PAGE << b.order
+                b.kind, span
             ));
             return None;
         }
         self.blocks.remove(&page);
         self.give(page, b.order as usize, b.committed);
-        self.counted = self.counted.saturating_sub(round64k(bytes));
+        self.counted = self.counted.saturating_sub(rounded);
 
-        crate::Graphics::Pieces::released(address, PAGE << b.order);
-        crate::Graphics::RayTracing::released(address, PAGE << b.order);
+        crate::Graphics::Pieces::released(address, span);
+        crate::Graphics::RayTracing::released(address, span);
         Some(b)
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn index(&mut self, page: u32, s: Small, on: bool) {
+    #[inline]
+    pub(in crate::Graphics::MemoryManagement::Pager) fn index(
+        &mut self,
+        page: u32,
+        s: Small,
+        on: bool,
+    ) {
         let run = if s.used == u16::MAX {
             0
         } else {
@@ -174,6 +217,7 @@ impl State {
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::MemoryManagement::Pager) fn set_small(&mut self, page: u32, s: Small) {
         if let Some(old) = self.small.insert(page, s) {
             self.index(page, old, false);
@@ -181,7 +225,12 @@ impl State {
         self.index(page, s, true);
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn slots(&mut self, t: &Locked, n: u32, gpu: bool) -> Option<usize> {
+    pub(in crate::Graphics::MemoryManagement::Pager) fn slots(
+        &mut self,
+        t: &Locked,
+        n: u32,
+        gpu: bool,
+    ) -> Option<usize> {
         if n <= 15 {
             let found = (n as usize..=16)
                 .filter_map(|run| self.runs[usize::from(gpu)][run].first().copied())
@@ -192,7 +241,7 @@ impl State {
                     first_fit(s.used, n).expect("a page indexed by its longest free run has it");
                 s.used |= (((1u32 << n) - 1) as u16) << slot;
                 self.set_small(page, s);
-                return Some(self.address(page) + slot as usize * SLOT);
+                return Some(self.address(page) + ((slot as usize) << SLOT_SHIFT));
             }
         }
         if t.used() == t.budget() {
@@ -222,34 +271,39 @@ impl State {
         Some(self.address(page))
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn unslot(&mut self, t: &Locked, address: usize, n: u32, what: &str) {
+    pub(in crate::Graphics::MemoryManagement::Pager) fn unslot(
+        &mut self,
+        t: &Locked,
+        address: usize,
+        n: u32,
+        what: &str,
+    ) {
         let Some(page) = self.page_of(address) else {
             breach(format_args!(
                 "{what}: {address:#x} is outside the arena; nothing is given back"
             ));
             return;
         };
-        let slot = ((address - self.address(page)) / SLOT) as u32;
-        if n == 0 || slot + n > 16 || address % SLOT != 0 {
+        let slot = ((address - self.address(page)) >> SLOT_SHIFT) as u32;
+        if n == 0 || slot + n > 16 || (address & (SLOT - 1)) != 0 {
             breach(format_args!(
                 "{what}: {n} slots from {address:#x} do not lie in one small page; nothing is given back"
             ));
             return;
         }
-        if !self.small.contains_key(&page) {
-            match self.blocks.get(&page) {
+        let mut s = match self.small.get(&page).copied() {
+            Some(s) => s,
+            None => match self.blocks.get(&page) {
                 Some(b) if b.order == 0 => {
                     let gpu = b.kind == Kind::Gpu;
                     self.blocks.remove(&page);
-
-                    self.set_small(
-                        page,
-                        Small {
-                            gpu,
-                            used: u16::MAX,
-                        },
-                    );
+                    let s = Small {
+                        gpu,
+                        used: u16::MAX,
+                    };
+                    self.set_small(page, s);
                     add(MADE_SMALL, 1);
+                    s
                 }
                 _ => {
                     breach(format_args!(
@@ -257,11 +311,10 @@ impl State {
                     ));
                     return;
                 }
-            }
-        }
-        let mut s = self.small[&page];
+            },
+        };
         let mask = (((1u32 << n) - 1) as u16) << slot;
-        if s.used & mask != mask {
+        if (s.used & mask) != mask {
             breach(format_args!(
                 "{what}: {n} slots from {address:#x}, of which some were not handed out (page {:#06x}); nothing is \
                  given back",
@@ -269,15 +322,16 @@ impl State {
             ));
             return;
         }
+        let old = s;
         s.used &= !mask;
 
-        crate::Graphics::Pieces::released(address, (n as usize) << 12);
-        crate::Graphics::RayTracing::released(address, (n as usize) << 12);
+        crate::Graphics::Pieces::released(address, (n as usize) << SLOT_SHIFT);
+        crate::Graphics::RayTracing::released(address, (n as usize) << SLOT_SHIFT);
         if s.used != 0 {
             self.set_small(page, s);
             return;
         }
-        self.index(page, self.small[&page], false);
+        self.index(page, old, false);
         self.small.remove(&page);
         self.give(page, 0, 1);
         t.set_used(t.used().wrapping_sub(PAGE as u64));
@@ -289,18 +343,19 @@ impl State {
     }
 }
 
+#[inline(always)]
 pub(in crate::Graphics::MemoryManagement::Pager) unsafe fn chunk(map: *mut u8, i: usize) -> *mut u64 {
-    // SAFETY: by the contract.
+    // SAFETY: caller upholds resource-map layout contract.
     unsafe { map.add(16 + 24 * i).cast::<u64>() }
 }
 
 pub unsafe fn alloc_map(map: *mut u8) -> bool {
     let t = Locked::take();
-    // SAFETY: the map's header and chunks, by the contract.
+    // SAFETY: valid map header per contract.
     let (virtuals, physicals) =
         unsafe { (usize::from(map.read()), usize::from(map.add(1).read())) };
     let count = virtuals + physicals;
-    // SAFETY: as above.
+    // SAFETY: valid map chunk array per contract.
     let size = |i: usize| unsafe { chunk(map, i).add(2).read_unaligned() };
 
     let (mut slots, mut blocks) = (0u32, 0u64);
@@ -335,14 +390,14 @@ pub unsafe fn alloc_map(map: *mut u8) -> bool {
             st.block(round64k(s), if gpu { Kind::Gpu } else { Kind::Cpu })
         };
         let Some(at) = at else { break };
-        // SAFETY: as above.
+        // SAFETY: valid chunk slot.
         unsafe { chunk(map, i).add(1).write_unaligned(at as u64) };
         done += 1;
     }
     if done < count {
         for i in (0..done).rev() {
             let s = size(i);
-            // SAFETY: as above.
+            // SAFETY: valid chunk slot written above.
             let at = unsafe { chunk(map, i).add(1).read_unaligned() } as usize;
             if s < BIG {
                 st.unslot(&t, at, slots_for(s), "a refused map's hand-out back");
@@ -365,23 +420,23 @@ pub unsafe fn alloc_map(map: *mut u8) -> bool {
         }
     }
     t.peak();
-    // SAFETY: as above; app map takes its first chunk's address as
-
+    // SAFETY: writes first chunk address to map base field per contract.
     unsafe {
         map.add(8)
             .cast::<u64>()
-            .write_unaligned(map.add(24).cast::<u64>().read_unaligned())
-    };
+            .write_unaligned(map.add(24).cast::<u64>().read_unaligned());
+    }
     true
 }
 
+#[inline(always)]
 pub(in crate::Graphics::MemoryManagement::Pager) fn slots_for(size: u64) -> u32 {
     (size.wrapping_add(4095) >> 12).clamp(1, 16) as u32
 }
 
 pub unsafe fn free_map(map: *mut u8) {
     let t = Locked::take();
-    // SAFETY: the map's header, by the contract.
+    // SAFETY: valid map header per contract.
     let (mut virtuals, physicals, kept) = unsafe {
         (
             usize::from(map.read()),
@@ -389,7 +444,7 @@ pub unsafe fn free_map(map: *mut u8) {
             map.add(2).cast::<u16>().read_unaligned(),
         )
     };
-    // SAFETY: the map's chunks.
+    // SAFETY: valid map chunks per contract.
     let field = |i: usize, f: usize| unsafe { chunk(map, i).add(f).read_unaligned() };
     let mut g = state();
     let Some(st) = g.as_mut() else {
@@ -451,7 +506,13 @@ pub unsafe fn free_map(map: *mut u8) {
     }
 }
 
-pub(in crate::Graphics::MemoryManagement::Pager) fn trim(st: &mut State, t: &Locked, at: usize, size: u64, kept: u16) {
+pub(in crate::Graphics::MemoryManagement::Pager) fn trim(
+    st: &mut State,
+    t: &Locked,
+    at: usize,
+    size: u64,
+    kept: u16,
+) {
     add(TRIMS, 1);
     let keep = (u64::from(kept) << 12).wrapping_add(0xFFFF) & 0x1FFF_0000;
     let gone = (size.wrapping_add(4095) & !0xFFFF).wrapping_sub(keep);
@@ -476,7 +537,7 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn trim(st: &mut State, t: &Loc
             ));
             return;
         }
-        if kept & 0xF != 0 {
+        if (kept & 0xF) != 0 {
             st.unslot(
                 t,
                 at + (usize::from(kept) << 12),
@@ -504,6 +565,8 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn trim(st: &mut State, t: &Loc
     }
 }
 
+#[cold]
+#[inline(never)]
 pub(in crate::Graphics::MemoryManagement::Pager) fn breach(what: std::fmt::Arguments) {
     const SAID: u64 = 64;
     let n = BREACHES.fetch_add(1, Relaxed);
@@ -520,51 +583,30 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn breach(what: std::fmt::Argum
 }
 
 pub(in crate::Graphics::MemoryManagement::Pager) const BLOCKS_CPU: usize = 0;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const BLOCKS_GPU: usize = 1;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const SLOTS_CPU: usize = 2;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const SLOTS_GPU: usize = 3;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const FREED_CPU: usize = 5;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const FREED_GPU: usize = 6;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const FREED_SLOTS_CPU: usize = 7;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const FREED_SLOTS_GPU: usize = 8;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const SMALL_PAGES: usize = 10;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const SMALL_EMPTIED: usize = 11;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const MADE_SMALL: usize = 12;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const TRIMS: usize = 13;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const REFUSED_BUDGET: usize = 14;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const REFUSED_MAPS: usize = 15;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const REFUSED_ROOM: usize = 16;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const RESTED: usize = 21;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const COMMITS: usize = 22;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const DECOMMITS: usize = 23;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const SYSTEM_NS: usize = 24;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const IN_FLIGHT_ASKS: usize = 25;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const IN_FLIGHT_NS: usize = 26;
-
 pub(in crate::Graphics::MemoryManagement::Pager) const COUNTS: usize = 27;
 
-pub(in crate::Graphics::MemoryManagement::Pager) static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+pub(in crate::Graphics::MemoryManagement::Pager) static FRAME: [AtomicU64; COUNTS] =
+    [const { AtomicU64::new(0) }; COUNTS];
 
 pub(in crate::Graphics::MemoryManagement::Pager) static BREACHES: AtomicU64 = AtomicU64::new(0);
-
 pub(in crate::Graphics::MemoryManagement::Pager) static COMMITTED: AtomicU64 = AtomicU64::new(0);

@@ -2,48 +2,44 @@ use super::*;
 
 pub(in crate::Graphics::Resources::TextureEvents) struct Entry {
     pub(in crate::Graphics::Resources::TextureEvents) key: [u32; 14],
-
     pub(in crate::Graphics::Resources::TextureEvents) first: u32,
-
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) serial: u64,
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) kind: usize,
     pub(in crate::Graphics::Resources::TextureEvents) shape: Arc<Shape>,
     pub(in crate::Graphics::Resources::TextureEvents) hosted: Arc<Hosted>,
-
-    pub(in crate::Graphics::Resources::TextureEvents) mip_id: Option<crate::Graphics::Mips::MipIdentity>,
-
+    pub(in crate::Graphics::Resources::TextureEvents) mip_id:
+        Option<crate::Graphics::Mips::MipIdentity>,
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) hash: Option<blake3::Hash>,
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) frame: u64,
-
 }
 
 #[derive(Default)]
 pub(in crate::Graphics::Resources::TextureEvents) struct Registry {
     pub(in crate::Graphics::Resources::TextureEvents) entries: BTreeMap<u64, Entry>,
-
     pub(in crate::Graphics::Resources::TextureEvents) by_handle: BTreeMap<u64, Shown>,
-
     pub(in crate::Graphics::Resources::TextureEvents) written: BTreeMap<u64, u64>,
-    pub(in crate::Graphics::Resources::TextureEvents) by_address: BTreeMap<u64, Vec<(u64, Arc<Hosted>)>>,
-
+    pub(in crate::Graphics::Resources::TextureEvents) by_address:
+        BTreeMap<u64, Vec<(u64, Arc<Hosted>)>>,
     pub(in crate::Graphics::Resources::TextureEvents) mip_creations: BTreeMap<u64, BTreeSet<u64>>,
-
     pub(in crate::Graphics::Resources::TextureEvents) creation_slots: BTreeMap<u64, u64>,
-
-    pub(in crate::Graphics::Resources::TextureEvents) lingering: BTreeMap<u64, (Shown, Arc<Hosted>)>,
-
+    pub(in crate::Graphics::Resources::TextureEvents) lingering:
+        BTreeMap<u64, (Shown, Arc<Hosted>)>,
     pub(in crate::Graphics::Resources::TextureEvents) waiting: BTreeMap<u64, Vec<Entry>>,
-
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) cursor: u64,
 }
 
 impl Registry {
-    pub(in crate::Graphics::Resources::TextureEvents) fn show(&mut self, handle: u64, view: &View, found: &Found) {
+    pub(in crate::Graphics::Resources::TextureEvents) fn show(
+        &mut self,
+        handle: u64,
+        view: &View,
+        found: &Found,
+    ) {
         self.forget_slot(handle);
         let (Ok((hosted, _)), View::Placed(_, resource, desc)) = (&found.texture, view) else {
             return;
@@ -64,16 +60,19 @@ impl Registry {
         self.by_address
             .entry(at)
             .or_default()
-            .push((handle, hosted.clone()));
+            .push((handle, Arc::clone(hosted)));
     }
 
+    #[inline]
     pub(in crate::Graphics::Resources::TextureEvents) fn forget_slot(&mut self, handle: u64) {
         self.forget_creation_slot(handle);
         self.forget_shown(handle);
     }
 
     pub(in crate::Graphics::Resources::TextureEvents) fn forget_shown(&mut self, handle: u64) {
-        self.lingering.remove(&handle);
+        if !self.lingering.is_empty() {
+            self.lingering.remove(&handle);
+        }
         let Some(Shown { address: at, .. }) = self.by_handle.remove(&handle) else {
             return;
         };
@@ -85,22 +84,32 @@ impl Registry {
         }
     }
 
+    #[inline]
     pub(in crate::Graphics::Resources::TextureEvents) fn forget_creation_slot(&mut self, slot: u64) {
-        if let Some(handle) = self.creation_slots.remove(&slot)
+        if !self.creation_slots.is_empty()
+            && let Some(handle) = self.creation_slots.remove(&slot)
             && let Some(slots) = self.mip_creations.get_mut(&handle)
         {
             slots.remove(&slot);
         }
     }
 
-    pub(in crate::Graphics::Resources::TextureEvents) fn wait_for_mip(&mut self, handle: u64, slot: u64) {
+    #[inline]
+    pub(in crate::Graphics::Resources::TextureEvents) fn wait_for_mip(
+        &mut self,
+        handle: u64,
+        slot: u64,
+    ) {
         if let Some(slots) = self.mip_creations.get_mut(&handle) {
             slots.insert(slot);
             self.creation_slots.insert(slot, handle);
         }
     }
 
-    pub(in crate::Graphics::Resources::TextureEvents) fn take_creation_slots(&mut self, handle: u64) -> BTreeSet<u64> {
+    pub(in crate::Graphics::Resources::TextureEvents) fn take_creation_slots(
+        &mut self,
+        handle: u64,
+    ) -> BTreeSet<u64> {
         let slots = self.mip_creations.remove(&handle).unwrap_or_default();
         for slot in &slots {
             self.creation_slots.remove(slot);
@@ -108,11 +117,13 @@ impl Registry {
         slots
     }
 
+    #[inline]
     pub(in crate::Graphics::Resources::TextureEvents) fn unplace(&mut self, address: u64) {
         self.remove_entry(address);
         crate::Graphics::Descriptor::Stage::left(address, address + 1);
     }
 
+    #[inline]
     pub(in crate::Graphics::Resources::TextureEvents) fn remove_entry(&mut self, address: u64) {
         if let Some(e) = self.entries.remove(&address) {
             e.hosted.leave();
@@ -120,6 +131,7 @@ impl Registry {
         self.remove_waiting(address);
     }
 
+    #[inline]
     pub(in crate::Graphics::Resources::TextureEvents) fn remove_waiting(&mut self, address: u64) {
         if !self.waiting.is_empty()
             && let Some(waiting) = self.waiting.remove(&address)
@@ -130,7 +142,11 @@ impl Registry {
         }
     }
 
-    pub(in crate::Graphics::Resources::TextureEvents) fn meeting(&self, start: u64, end: u64) -> Vec<u64> {
+    pub(in crate::Graphics::Resources::TextureEvents) fn meeting(
+        &self,
+        start: u64,
+        end: u64,
+    ) -> Vec<u64> {
         let before = self
             .entries
             .range(..start)
@@ -144,16 +160,19 @@ impl Registry {
     }
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) static REGISTRY: Mutex<Option<Registry>> = Mutex::new(None);
+pub(in crate::Graphics::Resources::TextureEvents) static REGISTRY: Mutex<Option<Registry>> =
+    Mutex::new(None);
 
-pub(in crate::Graphics::Resources::TextureEvents) fn with_registry<R>(f: impl FnOnce(&mut Registry) -> R) -> R {
+#[inline]
+pub(in crate::Graphics::Resources::TextureEvents) fn with_registry<R>(
+    f: impl FnOnce(&mut Registry) -> R,
+) -> R {
     let mut g = REGISTRY.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Registry::default))
 }
 
 pub(in crate::Graphics::Resources::TextureEvents) struct Pending {
     pub(in crate::Graphics::Resources::TextureEvents) late: Arc<Late>,
-
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) frame: u64,
 }
@@ -163,28 +182,28 @@ pub(in crate::Graphics::Resources::TextureEvents) struct Late {
     pub(in crate::Graphics::Resources::TextureEvents) shape: Arc<Shape>,
     pub(in crate::Graphics::Resources::TextureEvents) address: u64,
     pub(in crate::Graphics::Resources::TextureEvents) state: Mutex<Bytes>,
-
     pub(in crate::Graphics::Resources::TextureEvents) settled: std::sync::Condvar,
 }
 
 // SAFETY: D3D12 resources are free-threaded.
 unsafe impl Send for Late {}
-
 // SAFETY: as above.
 unsafe impl Sync for Late {}
 
 pub(in crate::Graphics::Resources::TextureEvents) enum Bytes {
     Waiting,
-
     Reading,
-
     Read(Option<(ID3D12Resource, u64)>, u64),
-
     Dropped,
 }
 
 impl Late {
-    pub(in crate::Graphics::Resources::TextureEvents) fn new(hosted: Arc<Hosted>, shape: Arc<Shape>, address: u64) -> Arc<Late> {
+    #[inline]
+    pub(in crate::Graphics::Resources::TextureEvents) fn new(
+        hosted: Arc<Hosted>,
+        shape: Arc<Shape>,
+        address: u64,
+    ) -> Arc<Late> {
         Arc::new(Late {
             hosted,
             shape,
@@ -194,7 +213,10 @@ impl Late {
         })
     }
 
-    pub(in crate::Graphics::Resources::TextureEvents) fn state(&self) -> std::sync::MutexGuard<'_, Bytes> {
+    #[inline(always)]
+    pub(in crate::Graphics::Resources::TextureEvents) fn state(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Bytes> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 }
@@ -278,7 +300,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn read_late(late: &Late, by_d
     } else {
         Reader::Thread
     };
-    let (detiled, _missing) = with_runs(
+    let (detiled, missing) = with_runs(
         late.address,
         late.shape.size,
         &late.shape.runs,
@@ -312,19 +334,17 @@ pub(in crate::Graphics::Resources::TextureEvents) fn read_late(late: &Late, by_d
     }
     let before = late
         .hosted
-        .read_for_copy(late.address, &late.shape, _missing);
+        .read_for_copy(late.address, &late.shape, missing);
     if filled_on() {
         filled_read(late, before);
     }
 
-    if hash.is_some() || _missing > 0 {
+    if hash.is_some() {
         with_registry(|r| {
             if let Some(e) = r.entries.get_mut(&late.address)
                 && Arc::ptr_eq(&e.hosted, &late.hosted)
             {
-                if hash.is_some() {
-                    e.hash = hash;
-                }
+                e.hash = hash;
             }
         });
     }
@@ -346,7 +366,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn send_late(late: &Arc<Late>)
         });
         let mut started = 0usize;
         for i in 0..workers {
-            let pool = pool.clone();
+            let pool = Arc::clone(&pool);
             let name = format!("SeriesEmu-textures-{i}");
             let work = move || {
                 crate::Profiling::thread_name(&format!("SeriesEmu-textures-{i}"));
@@ -385,7 +405,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn send_late(late: &Arc<Late>)
         pool.queue
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .push_back(late.clone());
+            .push_back(Arc::clone(late));
         pool.ready.notify_one();
     }
 }
@@ -399,21 +419,15 @@ pub(in crate::Graphics::Resources::TextureEvents) struct Arena {
 #[derive(Default)]
 pub(in crate::Graphics::Resources::TextureEvents) struct Queue {
     pub(in crate::Graphics::Resources::TextureEvents) uploads: Vec<Pending>,
-
     pub(in crate::Graphics::Resources::TextureEvents) mirrors: Vec<u64>,
-
     pub(in crate::Graphics::Resources::TextureEvents) remakes: Vec<u64>,
-
     pub(in crate::Graphics::Resources::TextureEvents) unbind: Vec<(u64, Arc<Hosted>)>,
-
     pub(in crate::Graphics::Resources::TextureEvents) bytes: u64,
     pub(in crate::Graphics::Resources::TextureEvents) arena: Option<Arena>,
-
     pub(in crate::Graphics::Resources::TextureEvents) objects: Vec<ObjectUpload>,
 }
 
-// SAFETY: D3D12 objects are free-threaded; the arena's mapping is written
-
+// SAFETY: D3D12 objects are free-threaded; arena mapping is serialized under `QUEUE`.
 unsafe impl Send for Queue {}
 
 pub(in crate::Graphics::Resources::TextureEvents) enum Want {
@@ -432,11 +446,13 @@ pub(in crate::Graphics::Resources::TextureEvents) fn make_upload(want: Want) -> 
     let host = crate::Graphics::Host::host()?;
     Some(match want {
         Want::Own(len) => {
-            let (buffer, data) = host.upload_buffer(crate::Graphics::HostMemory::Pool::Upload, len)?;
+            let (buffer, data) =
+                host.upload_buffer(crate::Graphics::HostMemory::Pool::Upload, len)?;
             Made::Own(buffer, data)
         }
         Want::Arena => {
-            let (buffer, data) = host.upload_buffer(crate::Graphics::HostMemory::Pool::Upload, ARENA)?;
+            let (buffer, data) =
+                host.upload_buffer(crate::Graphics::HostMemory::Pool::Upload, ARENA)?;
             crate::Graphics::Host::name(&buffer, || "texture events' upload memory".into());
             Made::Arena(Arena {
                 buffer,
@@ -448,7 +464,12 @@ pub(in crate::Graphics::Resources::TextureEvents) fn make_upload(want: Want) -> 
 }
 
 impl Queue {
-    pub(in crate::Graphics::Resources::TextureEvents) fn cut(&mut self, len: u64, made: Option<Made>) -> Result<(Cut, Option<Made>), Want> {
+    #[inline]
+    pub(in crate::Graphics::Resources::TextureEvents) fn cut(
+        &mut self,
+        len: u64,
+        made: Option<Made>,
+    ) -> Result<(Cut, Option<Made>), Want> {
         if len > OWN_UPLOAD {
             return match made {
                 Some(Made::Own(buffer, data)) => Ok(((buffer, 0, data), None)),
@@ -467,7 +488,7 @@ impl Queue {
         let a = self.arena.as_mut().ok_or(Want::Arena)?;
         let at = a.used;
         a.used += len;
-        // SAFETY: inside the arena's mapping (`ARENA` bytes).
+        // SAFETY: `at` is within the `ARENA`-byte mapping.
         Ok((
             (a.buffer.clone(), at, unsafe { a.data.add(at as usize) }),
             spare,
@@ -506,9 +527,13 @@ pub(in crate::Graphics::Resources::TextureEvents) fn upload_then<R>(
     Some(r)
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) static QUEUE: Mutex<Option<Queue>> = Mutex::new(None);
+pub(in crate::Graphics::Resources::TextureEvents) static QUEUE: Mutex<Option<Queue>> =
+    Mutex::new(None);
 
-pub(in crate::Graphics::Resources::TextureEvents) fn with_queue<R>(f: impl FnOnce(&mut Queue) -> R) -> R {
+#[inline]
+pub(in crate::Graphics::Resources::TextureEvents) fn with_queue<R>(
+    f: impl FnOnce(&mut Queue) -> R,
+) -> R {
     let mut g = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Queue::default))
 }

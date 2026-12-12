@@ -1,5 +1,6 @@
 use super::*;
 
+#[inline]
 pub(in crate::Graphics::Lighting::Shadow) fn last_difference(a: &[u8], b: &[u8]) -> Option<usize> {
     let len = a.len().min(b.len());
     let (a_chunks, a_tail) = a[..len].as_chunks::<DIFF_CHUNK>();
@@ -55,7 +56,6 @@ impl WideSync {
         if self.remaining.load(Ordering::Acquire) == 0 {
             return;
         }
-
         const SPIN_US: u64 = 50;
         let spin_start = std::time::Instant::now();
         let mut spins = 0u32;
@@ -64,7 +64,7 @@ impl WideSync {
                 return;
             }
             spins += 1;
-            if spins & 63 == 0 && spin_start.elapsed().as_micros() >= u128::from(SPIN_US) {
+            if (spins & 63) == 0 && spin_start.elapsed().as_micros() >= u128::from(SPIN_US) {
                 break;
             }
             std::hint::spin_loop();
@@ -88,10 +88,10 @@ pub(in crate::Graphics::Lighting::Shadow) struct WideBatch {
     pub(in crate::Graphics::Lighting::Shadow) jobs: std::collections::VecDeque<Job>,
 }
 
+#[inline]
 pub(in crate::Graphics::Lighting::Shadow) fn take_wide_sync(count: usize) -> Arc<WideSync> {
     let sync = WIDE_SYNC_POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
-
         if let Some(pos) = pool.iter().position(|s| Arc::strong_count(s) == 1) {
             pool.swap_remove(pos)
         } else {
@@ -103,6 +103,7 @@ pub(in crate::Graphics::Lighting::Shadow) fn take_wide_sync(count: usize) -> Arc
     sync
 }
 
+#[inline]
 pub(in crate::Graphics::Lighting::Shadow) fn return_wide_sync(sync: Arc<WideSync>) {
     WIDE_SYNC_POOL.with(|pool| {
         let mut pool = pool.borrow_mut();
@@ -112,21 +113,32 @@ pub(in crate::Graphics::Lighting::Shadow) fn return_wide_sync(sync: Arc<WideSync
     });
 }
 
+#[inline(always)]
 pub(crate) fn wide_behind() {
     WIDE_BEHIND.with(|b| b.set(true));
 }
 
-pub(in crate::Graphics::Lighting::Shadow) static WIDE_POOL: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+pub(in crate::Graphics::Lighting::Shadow) static WIDE_POOL: [AtomicU64; 7] =
+    [const { AtomicU64::new(0) }; 7];
 
-pub(in crate::Graphics::Lighting::Shadow) fn next_job(batches: &mut Vec<WideBatch>) -> Option<(Job, Arc<WideSync>)> {
+#[inline]
+pub(in crate::Graphics::Lighting::Shadow) fn next_job(
+    batches: &mut Vec<WideBatch>,
+) -> Option<(Job, Arc<WideSync>)> {
     let pick = batches.iter().position(|b| !b.jobs.is_empty())?;
     let job = batches[pick].jobs.pop_front()?;
-    let sync = batches[pick].sync.clone();
-    batches.retain(|b| !b.jobs.is_empty());
+    let sync = Arc::clone(&batches[pick].sync);
+    if batches[pick].jobs.is_empty() {
+        batches.remove(pick);
+    }
     Some((job, sync))
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn wide_worker_count(logical: usize, hybrid_fast_cores: Option<usize>) -> usize {
+#[inline(always)]
+pub(in crate::Graphics::Lighting::Shadow) fn wide_worker_count(
+    logical: usize,
+    hybrid_fast_cores: Option<usize>,
+) -> usize {
     let base = (logical / 4).clamp(2, 6);
     match hybrid_fast_cores {
         Some(fast) => base.min(fast.saturating_sub(1).max(1)),
@@ -146,34 +158,42 @@ pub(in crate::Graphics::Lighting::Shadow) fn workers() -> &'static Workers {
             count,
         }
     });
-    STARTED.call_once(|| {
-        for i in 0..workers.count {
-            let _ = std::thread::Builder::new()
-                .name(format!("SeriesEmu-wide-{i}"))
-                .spawn(move || {
-                    crate::Profiling::thread_name(&format!("SeriesEmu-wide-{i}"));
-                    crate::Graphics::Host::frame_thread();
-                    let workers = WORKERS.get().expect("made above");
-                    loop {
-                        let (job, sync) = {
-                            let mut jobs = workers.jobs.lock().unwrap_or_else(|e| e.into_inner());
-                            let _noted =
-                                crate::Graphics::Stall::doing(crate::Graphics::Stall::Doing::Idle, 0);
-                            loop {
-                                if let Some(item) = next_job(&mut jobs) {
-                                    break item;
+    if !STARTED.is_completed() {
+        STARTED.call_once(|| {
+            for i in 0..workers.count {
+                let _ = std::thread::Builder::new()
+                    .name(format!("SeriesEmu-wide-{i}"))
+                    .spawn(move || {
+                        crate::Profiling::thread_name(&format!("SeriesEmu-wide-{i}"));
+                        crate::Graphics::Host::frame_thread();
+                        let workers = WORKERS.get().expect("made above");
+                        loop {
+                            let (job, sync) = {
+                                let mut jobs =
+                                    workers.jobs.lock().unwrap_or_else(|e| e.into_inner());
+                                let _noted = crate::Graphics::Stall::doing(
+                                    crate::Graphics::Stall::Doing::Idle,
+                                    0,
+                                );
+                                loop {
+                                    if let Some(item) = next_job(&mut jobs) {
+                                        break item;
+                                    }
+                                    jobs = workers
+                                        .more
+                                        .wait(jobs)
+                                        .unwrap_or_else(|e| e.into_inner());
                                 }
-                                jobs = workers.more.wait(jobs).unwrap_or_else(|e| e.into_inner());
-                            }
-                        };
-                        let _zone = crate::Profiling::zone!("refresh job");
-                        job();
-                        sync.finish_one();
-                        drop(sync);
-                    }
-                });
-        }
-    });
+                            };
+                            let _zone = crate::Profiling::zone!("refresh job");
+                            job();
+                            sync.finish_one();
+                            drop(sync);
+                        }
+                    });
+            }
+        });
+    }
     workers
 }
 
@@ -196,7 +216,7 @@ pub(in crate::Graphics::Lighting::Shadow) fn wide(jobs: Vec<Job>) {
         let mut queue = workers.jobs.lock().unwrap_or_else(|e| e.into_inner());
         queue.push(WideBatch {
             id,
-            sync: sync.clone(),
+            sync: Arc::clone(&sync),
             jobs: std::collections::VecDeque::from(jobs),
         });
     }
@@ -211,7 +231,6 @@ pub(in crate::Graphics::Lighting::Shadow) fn wide(jobs: Vec<Job>) {
     loop {
         let item = {
             let mut queue = workers.jobs.lock().unwrap_or_else(|e| e.into_inner());
-
             let foreign = queue
                 .iter()
                 .position(|b| !b.jobs.is_empty())
@@ -244,37 +263,45 @@ pub(in crate::Graphics::Lighting::Shadow) fn wide(jobs: Vec<Job>) {
     );
 }
 
+#[inline]
 pub(crate) fn wide_run(jobs: Vec<Box<dyn FnOnce() + Send>>) {
     wide(jobs);
 }
 
 pub(in crate::Graphics::Lighting::Shadow) const WIDE_JOB: usize = 1 << 20;
 
-pub(in crate::Graphics::Lighting::Shadow) static SNAPS: Mutex<Vec<(usize, usize, usize)>> = Mutex::new(Vec::new());
+pub(in crate::Graphics::Lighting::Shadow) static SNAPS: Mutex<Vec<(usize, usize, usize)>> =
+    Mutex::new(Vec::new());
 
 pub(crate) fn take_snapshots() {
     let _zone = crate::Profiling::zone!("snapshots of ranges shaders may write");
-    let snaps = std::mem::take(&mut *SNAPS.lock().unwrap_or_else(|e| e.into_inner()));
-    if snaps.is_empty() {
-        return;
-    }
+    let snaps = {
+        let mut guard = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_empty() {
+            return;
+        }
+        std::mem::take(&mut *guard)
+    };
     RACE[6].fetch_add(snaps.len() as u64, Ordering::Relaxed);
     wide(copy_jobs(snaps));
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn locked<T>(m: &Mutex<T>, slot: usize) -> std::sync::MutexGuard<'_, T> {
+#[inline]
+pub(in crate::Graphics::Lighting::Shadow) fn locked<T>(
+    m: &Mutex<T>,
+    slot: usize,
+) -> std::sync::MutexGuard<'_, T> {
+    let _ = slot;
     match m.try_lock() {
         Ok(g) => g,
         Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
-        Err(std::sync::TryLockError::WouldBlock) => {
-            let g = m.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = slot;
-            g
-        }
+        Err(std::sync::TryLockError::WouldBlock) => m.lock().unwrap_or_else(|e| e.into_inner()),
     }
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn copy_jobs(copies: Vec<(usize, usize, usize)>) -> Vec<Job> {
+pub(in crate::Graphics::Lighting::Shadow) fn copy_jobs(
+    copies: Vec<(usize, usize, usize)>,
+) -> Vec<Job> {
     let mut jobs: Vec<Job> = Vec::new();
     let mut group: Vec<(usize, usize, usize)> = Vec::new();
     let mut bytes = 0;
@@ -283,9 +310,10 @@ pub(in crate::Graphics::Lighting::Shadow) fn copy_jobs(copies: Vec<(usize, usize
         if !group.is_empty() {
             jobs.push(Box::new(move || {
                 for (src, dst, len) in group {
-                    // SAFETY: the caller's ranges: a host copy's mapping and
-
-                    unsafe { std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len) };
+                    // SAFETY: valid non-overlapping host copy and snapshot ranges.
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(src as *const u8, dst as *mut u8, len);
+                    }
                 }
             }));
         }
@@ -316,7 +344,6 @@ pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, 
             if shadow.mapped {
                 mapped_read(1, to.saturating_sub(from));
             }
-
             match shadow
                 .before
                 .lock()
@@ -347,10 +374,12 @@ pub(crate) fn find_all(work: &[(Arc<Shadow>, usize, usize)]) -> Vec<Vec<(usize, 
     find_pieces(scans)
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn find_pieces(scans: Vec<(usize, usize, usize, usize, usize)>) -> Vec<Vec<(usize, usize)>> {
+pub(in crate::Graphics::Lighting::Shadow) fn find_pieces(
+    scans: Vec<(usize, usize, usize, usize, usize)>,
+) -> Vec<Vec<(usize, usize)>> {
     type Found = Vec<(usize, usize, Vec<(usize, usize)>)>;
-
     type Part = (usize, usize, usize, usize, usize, usize, usize);
+
     let found: Arc<Mutex<Found>> = Arc::default();
     let mut jobs: Vec<Job> = Vec::new();
     let mut group: Vec<Part> = Vec::new();
@@ -360,16 +389,15 @@ pub(in crate::Graphics::Lighting::Shadow) fn find_pieces(scans: Vec<(usize, usiz
         if group.is_empty() {
             return;
         }
-        let found = found.clone();
+        let found = Arc::clone(&found);
         jobs.push(Box::new(move || {
             let mut mine: Found = Vec::with_capacity(group.len());
             for (data, before, start, from, to, which, place) in group {
                 let mut pieces = Vec::new();
                 let mut at = from;
                 while at < to {
-                    let n = (PIECE - (start + at) % PIECE).min(to - at);
-                    // SAFETY: inside the copy's mapping and its snapshot
-
+                    let n = (PIECE - ((start + at) & (PIECE - 1))).min(to - at);
+                    // SAFETY: within mapped copy and snapshot.
                     let (now, old) = unsafe {
                         (
                             std::slice::from_raw_parts((data + at) as *const u8, n),
@@ -393,9 +421,9 @@ pub(in crate::Graphics::Lighting::Shadow) fn find_pieces(scans: Vec<(usize, usiz
             let room = (WIDE_JOB - bytes).max(PIECE);
             let mut next = (at + room).min(to);
             if next < to {
-                next -= (start + next) % PIECE;
+                next -= (start + next) & (PIECE - 1);
                 if next <= at {
-                    next = (at + PIECE - (start + at) % PIECE).min(to);
+                    next = (at + PIECE - ((start + at) & (PIECE - 1))).min(to);
                 }
             }
             group.push((data, before, start, at, next, which, place));
@@ -419,13 +447,17 @@ pub(in crate::Graphics::Lighting::Shadow) fn find_pieces(scans: Vec<(usize, usiz
     out
 }
 
-pub(in crate::Graphics::Lighting::Shadow) static BACK_CLASS: [AtomicU64; 7] = [const { AtomicU64::new(0) }; 7];
+pub(in crate::Graphics::Lighting::Shadow) static BACK_CLASS: [AtomicU64; 7] =
+    [const { AtomicU64::new(0) }; 7];
 
 pub(crate) fn back_line(frames: f64) {
-    let c: Vec<f64> = BACK_CLASS
-        .iter()
-        .map(|c| c.swap(0, Ordering::Relaxed) as f64 / frames)
-        .collect();
+    let c: [f64; 7] = std::array::from_fn(|i| {
+        if BACK_CLASS[i].load(Ordering::Relaxed) != 0 {
+            BACK_CLASS[i].swap(0, Ordering::Relaxed) as f64 / frames
+        } else {
+            0.0
+        }
+    });
     if c.iter().all(|&v| v == 0.0) {
         return;
     }
@@ -444,6 +476,7 @@ pub(crate) fn back_line(frames: f64) {
     );
 }
 
+#[inline]
 pub(in crate::Graphics::Lighting::Shadow) fn back_piece(
     host: &mut [u8],
     old: &[u8],
@@ -467,13 +500,18 @@ pub(in crate::Graphics::Lighting::Shadow) fn back_piece(
     (!runs.is_empty()).then_some(first)
 }
 
-pub(in crate::Graphics::Lighting::Shadow) static MERGED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+pub(in crate::Graphics::Lighting::Shadow) static MERGED: [AtomicU64; 3] =
+    [const { AtomicU64::new(0) }; 3];
 
 pub(crate) fn merged_stats() -> [u64; 3] {
     [0, 1, 2].map(|i| MERGED[i].swap(0, Ordering::Relaxed))
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn changed_runs(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+#[inline]
+pub(in crate::Graphics::Lighting::Shadow) fn changed_runs(
+    now: &[u8],
+    was: &[u8],
+) -> Vec<(usize, usize)> {
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("avx2") {
         // SAFETY: runtime-verified AVX2 support above.
@@ -482,7 +520,10 @@ pub(in crate::Graphics::Lighting::Shadow) fn changed_runs(now: &[u8], was: &[u8]
     changed_runs_scalar(now, was)
 }
 
-pub(in crate::Graphics::Lighting::Shadow) fn changed_runs_scalar(now: &[u8], was: &[u8]) -> Vec<(usize, usize)> {
+pub(in crate::Graphics::Lighting::Shadow) fn changed_runs_scalar(
+    now: &[u8],
+    was: &[u8],
+) -> Vec<(usize, usize)> {
     let n = now.len().min(was.len());
     let mut runs = Vec::new();
     let mut i = 0;
@@ -507,7 +548,11 @@ pub(in crate::Graphics::Lighting::Shadow) fn changed_runs_scalar(now: &[u8], was
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]
-pub(in crate::Graphics::Lighting::Shadow) unsafe fn equal_mask_avx2(a: *const u8, b: *const u8, at: usize) -> u32 {
+pub(in crate::Graphics::Lighting::Shadow) unsafe fn equal_mask_avx2(
+    a: *const u8,
+    b: *const u8,
+    at: usize,
+) -> u32 {
     use std::arch::x86_64::{__m256i, _mm256_cmpeq_epi8, _mm256_loadu_si256, _mm256_movemask_epi8};
     // SAFETY: caller guarantees AVX2 and `at + 32` is within both slices.
     unsafe {

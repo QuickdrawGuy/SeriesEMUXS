@@ -1,7 +1,46 @@
 use super::*;
 
+#[cold]
+#[inline(never)]
+fn warn_slow_submission(ms: u128, runs: &[&HostList]) {
+    let mut pipelines = std::collections::BTreeSet::new();
+    for l in runs {
+        for s in l.pipelines.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            pipelines.insert(s.to_string());
+        }
+    }
+    tracing::warn!(
+        ms,
+        lists = runs.len(),
+        ?pipelines,
+        "host submission: slow, over 250 ms"
+    );
+}
+
+#[cold]
+#[inline(never)]
+fn fail_device_removed_sync(host: &Host, runs: &[&HostList]) -> ! {
+    for (n, run) in runs.iter().enumerate() {
+        let pipelines = run
+            .pipelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        tracing::error!(
+            "the submission at the removal, list {n} of {}: pipelines {pipelines:?}",
+            runs.len()
+        );
+    }
+    fail(format_args!(
+        "host GPU device removed after a submission of {} lists{}{}",
+        runs.len(),
+        host.removal_data(runs),
+        last_notes(runs)
+    ));
+}
+
 impl Host {
-pub(in crate::Graphics::Host) fn submit<'a>(
+    pub(in crate::Graphics::Host) fn submit<'a>(
         &'a self,
         runs: &[&HostList],
         late: bool,
@@ -15,9 +54,7 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             crate::Graphics::Queues::GRAPHICS
         };
 
-
         let _zones = crate::Graphics::SubmitZones::submission();
-
         let _phase = crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::Begin);
 
         crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Sweep);
@@ -38,7 +75,6 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             self.settle(&mut submitted, WHY_SYNC);
         } else if let Some(why) = late_blocked(runs) {
             if why == WHY_READ {
-
                 relay_wait(why, |line| {
                     blocked_by(&line.written, &line.by_copy, runs, false).is_none()
                 });
@@ -50,7 +86,6 @@ pub(in crate::Graphics::Host) fn submit<'a>(
         let behind = late && flying();
 
         crate::Graphics::Descriptor::make_waiting();
-
         crate::Graphics::SlotFree::send();
         let this_submission = STARTED.fetch_add(1, Ordering::AcqRel) + 1;
 
@@ -64,9 +99,10 @@ pub(in crate::Graphics::Host) fn submit<'a>(
         let floor = self.title_ordered(queue, after);
         crate::Graphics::Queues::submitted(queue);
 
-        let setup = runs.iter().any(|r| r.repeat().syncs);
+        let mut setup = false;
         for r in runs {
             let repeat = r.repeat();
+            setup |= repeat.syncs;
             if repeat.again {
                 crate::Graphics::Queues::repeated(queue, repeat.syncs, repeat.worked);
             }
@@ -80,67 +116,66 @@ pub(in crate::Graphics::Host) fn submit<'a>(
         }
 
         self.object_send(this_submission);
-
         crate::Graphics::Shadow::preparing(this_submission);
+
         let started = std::time::Instant::now();
         let mut lists: Vec<Option<ID3D12CommandList>> = Vec::with_capacity(2 * runs.len());
-
-        let mut firsts = Vec::with_capacity(runs.len());
         let mut batch = Batch::default();
-
         let mut settled = std::time::Duration::ZERO;
+
         crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::AskOnce);
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::AskOnce);
-
         {
-            let mut spans: std::collections::HashMap<usize, (usize, usize)> =
-                std::collections::HashMap::new();
+            let mut spans: FastMap<usize, (usize, usize)> = FastMap::default();
+            let mut add_span = |shadow: &std::sync::Arc<crate::Graphics::Shadow::Shadow>,
+                                a: usize,
+                                b: usize| {
+                if !shadow.unwatched() {
+                    let span = spans
+                        .entry(std::sync::Arc::as_ptr(shadow) as usize)
+                        .or_insert((a, b));
+                    span.0 = span.0.min(a);
+                    span.1 = span.1.max(b);
+                }
+            };
+
             for list in runs {
                 for step in &list.deferred().copies {
-                    if let Step::Refresh(shadow, address, len, _) = step
-                        && !shadow.unwatched()
-                    {
-                        let span = spans
-                            .entry(std::sync::Arc::as_ptr(shadow) as usize)
-                            .or_insert((*address, *address + *len));
-                        *span = (span.0.min(*address), span.1.max(*address + *len));
+                    if let Step::Refresh(shadow, address, len, _) = step {
+                        add_span(shadow, *address, *address + *len);
                     }
                 }
             }
 
             PLANNED.with(|p| {
-                for planned in p.borrow().values() {
-                    let pieces: Vec<(&std::sync::Arc<crate::Graphics::Shadow::Shadow>, usize, usize)> =
-                        match planned {
-                            Planned::Copy(source, _, src, len, _) => {
-                                vec![(source, *src, *src + *len)]
-                            }
-                            Planned::Refresh(pieces) => {
-                                pieces.iter().map(|(w, a, b)| (w, *a, *b)).collect()
-                            }
-                            Planned::Fill(shadow, _, _, _, _, from, to) => {
-                                vec![(shadow, *from, *to)]
-                            }
-                            Planned::Wait(..) => Vec::new(),
-                        };
-                    for (shadow, a, b) in pieces {
-                        if shadow.unwatched() {
-                            continue;
+                let p = p.borrow();
+                for planned in p.values() {
+                    match planned {
+                        Planned::Copy(source, _, src, len, _) => {
+                            add_span(source, *src, *src + *len);
                         }
-                        let span = spans
-                            .entry(std::sync::Arc::as_ptr(shadow) as usize)
-                            .or_insert((a, b));
-                        *span = (span.0.min(a), span.1.max(b));
+                        Planned::Refresh(pieces) => {
+                            for (w, a, b) in pieces {
+                                add_span(w, *a, *b);
+                            }
+                        }
+                        Planned::Fill(shadow, _, _, _, _, from, to) => {
+                            add_span(shadow, *from, *to);
+                        }
+                        Planned::Wait(..) => {}
                     }
                 }
             });
+
             let ranges: Vec<(usize, usize)> = spans.into_values().collect();
             crate::Graphics::Watch::ask_once(&ranges);
 
             if late && recheck_plan() && late_blocked(runs) == Some(WHY_READ) {
                 let settling = std::time::Instant::now();
                 {
-                    let _phase = crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::RelayWait);
+                    let _phase = crate::Graphics::VmCalls::enter(
+                        crate::Graphics::VmCalls::Phase::RelayWait,
+                    );
                     relay_wait(WHY_READ, |line| {
                         blocked_by(&line.written, &line.by_copy, runs, false).is_none()
                     });
@@ -158,41 +193,52 @@ pub(in crate::Graphics::Host) fn submit<'a>(
                 crate::Graphics::Watch::ask_once(&ranges);
             }
         }
+
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::Refresh);
         let mut noted = PreludeNotes::default();
-
         let mut ends: Vec<usize> = Vec::new();
         let mut groups_of: Vec<usize> = Vec::with_capacity(runs.len());
+        let has_planned_waits = PLANNED.with(|p| {
+            p.borrow()
+                .values()
+                .any(|v| matches!(v, Planned::Wait(..)))
+        });
+        let mut waits: Vec<(usize, usize)> = Vec::new();
+
         for (i, list) in runs.iter().enumerate() {
             crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Steps);
 
-            let waits: Vec<(usize, usize)> = PLANNED.with(|p| {
-                p.borrow()
-                    .values()
-                    .filter_map(|v| match v {
-                        &Planned::Wait(l, a, b) if l == i => Some((a, b)),
-                        _ => None,
-                    })
-                    .collect()
-            });
-            if !waits.is_empty() {
-                let met = |line: &Line| waits.iter().any(|&(a, b)| touches(&line.written, a, b));
-                if met(&line()) {
-                    let waiting = std::time::Instant::now();
-                    {
-                        let _phase =
-                            crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::RelayWait);
-                        relay_wait(WHY_READ, |line| !met(line));
+            if has_planned_waits {
+                waits.clear();
+                PLANNED.with(|p| {
+                    for v in p.borrow().values() {
+                        if let &Planned::Wait(l, a, b) = v
+                            && l == i
+                        {
+                            waits.push((a, b));
+                        }
                     }
-                    let waited = waiting.elapsed();
-                    FILL_LATE[1].fetch_add(1, Ordering::Relaxed);
-                    FILL_LATE[2].fetch_add(waited.as_micros() as u64, Ordering::Relaxed);
-                    settled += waited;
+                });
+                if !waits.is_empty() {
+                    let met = |line: &Line| waits.iter().any(|&(a, b)| touches(&line.written, a, b));
+                    if met(&line()) {
+                        let waiting = std::time::Instant::now();
+                        {
+                            let _phase = crate::Graphics::VmCalls::enter(
+                                crate::Graphics::VmCalls::Phase::RelayWait,
+                            );
+                            relay_wait(WHY_READ, |line| !met(line));
+                        }
+                        let waited = waiting.elapsed();
+                        FILL_LATE[1].fetch_add(1, Ordering::Relaxed);
+                        FILL_LATE[2].fetch_add(waited.as_micros() as u64, Ordering::Relaxed);
+                        settled += waited;
+                    }
                 }
             }
+
             list.run_deferred(&mut batch);
             crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Preludes);
-            firsts.push(lists.len());
             let repeat = list.repeat();
             if repeat.again
                 && repeat.syncs
@@ -208,10 +254,8 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             if list.released() {
                 crate::Graphics::Allocators::skipped();
             } else {
-
                 list.layouts_submitted();
                 lists.push(list.list.cast().ok());
-
                 crate::Graphics::Hudless::submitted(list.take_hudless());
             }
 
@@ -221,31 +265,28 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             }
         }
 
-        if !own {
-            if let Some(behind) =
+        if !own
+            && let Some(behind) =
                 crate::Graphics::CopyBack::behind(self, runs, this_submission, &mut noted.moves)
-            {
-                lists.push(Some(behind));
-            }
+        {
+            lists.push(Some(behind));
         }
+
         crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Flush);
         batch.flush();
         crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Snapshots);
         crate::Graphics::Watch::ask_once_end();
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::Snapshot);
-
-        {
-            crate::Graphics::Shadow::take_snapshots();
-        }
+        crate::Graphics::Shadow::take_snapshots();
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::CardBefore);
 
         let flown = late;
         if flown && self.card_results_low() {
             let settling = std::time::Instant::now();
-
             {
                 let _zone = crate::Profiling::zone!("settle: compare ring room");
-                let _phase = crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::RelayWait);
+                let _phase =
+                    crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::RelayWait);
                 relay_wait(WHY_MOST, |line| {
                     !COMPARE_RING_LOW.load(Ordering::Acquire)
                         || (line.line.is_empty() && !line.settling)
@@ -294,6 +335,7 @@ pub(in crate::Graphics::Host) fn submit<'a>(
                 self.compute_lists(t, after[crate::Graphics::Queues::GRAPHICS], floor, setup);
             }
         }
+
         if late {
             crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Execute);
             let signalled = crate::Graphics::SubmitZones::host(|| {
@@ -304,7 +346,6 @@ pub(in crate::Graphics::Host) fn submit<'a>(
                 });
 
                 ends.retain(|&end| end < lists.len());
-
                 self.behind_copies(queue);
                 self.send_groups(&mut submitted, queue, &lists, &ends)
             });
@@ -318,36 +359,24 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             };
             let back = declared_writes(runs);
             let closed = closed_ranges(runs);
-            let backs: Vec<(usize, usize)> = runs
-                .iter()
-                .flat_map(|l| {
-                    l.deferred()
-                        .backs
-                        .iter()
-                        .filter(|&&(_, _, [row, rows, _])| row > 0 && rows > 0)
-                        .map(|&(_, at, [row, rows, pitch])| {
-                            let span = rows
-                                .saturating_sub(1)
-                                .saturating_mul(pitch)
-                                .saturating_add(row);
-                            (at, at.saturating_add(span))
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-
-            let writes = runs
-                .iter()
-                .zip(&groups_of)
-                .flat_map(|(l, &group)| {
-                    let mark = marks.get(group).copied().unwrap_or(fence);
-                    l.deferred()
-                        .writes
-                        .iter()
-                        .map(|&(at, what, bytes)| (at, what, bytes, mark))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
+            let mut backs: Vec<(usize, usize)> = Vec::new();
+            let mut writes = Vec::new();
+            for (l, &group) in runs.iter().zip(&groups_of) {
+                let mark = marks.get(group).copied().unwrap_or(fence);
+                let deferred = l.deferred();
+                for &(_, at, [row, rows, pitch]) in &deferred.backs {
+                    if row > 0 && rows > 0 {
+                        let span = rows
+                            .saturating_sub(1)
+                            .saturating_mul(pitch)
+                            .saturating_add(row);
+                        backs.push((at, at.saturating_add(span)));
+                    }
+                }
+                for &(at, what, bytes) in &deferred.writes {
+                    writes.push((at, what, bytes, mark));
+                }
+            }
             SUBMISSION_US[0].fetch_add(
                 (prepared - started).saturating_sub(settled).as_micros() as u64,
                 Ordering::Relaxed,
@@ -370,19 +399,18 @@ pub(in crate::Graphics::Host) fn submit<'a>(
             return Some((submitted, sent));
         }
 
-        let groups = [&lists[..]];
         crate::Graphics::SubmitZones::to(crate::Graphics::SubmitZones::Place::Sync);
         submitting(2, runs.len());
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::Card);
 
         self.behind_copies(crate::Graphics::Queues::GRAPHICS);
-        for (i, group) in groups.iter().enumerate() {
+        {
             let _zone = crate::Profiling::zone!("synchronous submission: run and wait");
-            let started = std::time::Instant::now();
-            // SAFETY: closed lists; the fence and event are ours.
+            let wait_started = std::time::Instant::now();
+            // SAFETY: closed lists; fence and event belong to `self`.
             unsafe {
                 let waited = self
-                    .send_lists(&mut submitted, crate::Graphics::Queues::GRAPHICS, group)
+                    .send_lists(&mut submitted, crate::Graphics::Queues::GRAPHICS, &lists)
                     .and_then(|value| {
                         self.card_sent(crate::Graphics::Queues::GRAPHICS);
                         self.fences[crate::Graphics::Queues::GRAPHICS]
@@ -391,27 +419,21 @@ pub(in crate::Graphics::Host) fn submit<'a>(
                 match waited {
                     Ok(()) => {
                         working(false);
-
                         {
                             let _waiting = crate::Graphics::SubmitZones::within(
                                 crate::Graphics::SubmitZones::Kind::Landings,
                             );
                             WaitForSingleObject(self.event, INFINITE);
                         }
-                        stood(started);
+                        stood(wait_started);
                         working(true);
                     }
-
                     Err(e) => fail(format_args!(
                         "a synchronous submission could not be sent and waited for ({e})"
                     )),
                 }
             }
-
-
-            let _ = (i, started);
         }
-        let _ = &firsts;
         crate::Graphics::CardZones::layers_unread();
         FINISHED.store(this_submission, Ordering::Release);
         let gpu = prepared.elapsed();
@@ -419,49 +441,16 @@ pub(in crate::Graphics::Host) fn submit<'a>(
         SUBMISSION_US[1].fetch_add(gpu.as_micros() as u64, Ordering::Relaxed);
 
         if gpu > std::time::Duration::from_millis(250) {
-            let pipelines: std::collections::BTreeSet<String> = runs
-                .iter()
-                .flat_map(|l| {
-                    l.pipelines
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .iter()
-                        .map(|s| s.to_string())
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            tracing::warn!(
-                ms = gpu.as_millis(),
-                lists = runs.len(),
-                ?pipelines,
-                "host submission: slow, over 250 ms"
-            );
+            warn_slow_submission(gpu.as_millis(), runs);
         }
-        // SAFETY: a plain query.
+        // SAFETY: plain device status query.
         if unsafe { self.device.GetDeviceRemovedReason() }.is_err() {
-            for (n, run) in runs.iter().enumerate() {
-                let pipelines = run
-                    .pipelines
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .clone();
-                tracing::error!(
-                    "the submission at the removal, list {n} of {}: pipelines {pipelines:?}",
-                    runs.len()
-                );
-            }
-            fail(format_args!(
-                "host GPU device removed after a submission of {} lists{}{}",
-                runs.len(),
-                self.removal_data(runs),
-                last_notes(runs)
-            ));
+            fail_device_removed_sync(self, runs);
         }
         submitting(3, runs.len());
         crate::Graphics::VmCalls::set(crate::Graphics::VmCalls::Phase::Back);
 
         let copying = std::time::Instant::now();
-
         if let Some(card) = &card {
             self.card_back(card, &mut submitted, &mut std::collections::HashSet::new());
         }
@@ -492,6 +481,4 @@ pub(in crate::Graphics::Host) fn submit<'a>(
         working(was_working);
         None
     }
-
-    
 }

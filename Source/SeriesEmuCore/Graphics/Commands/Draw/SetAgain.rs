@@ -1,7 +1,8 @@
 use super::*;
 
 impl State {
-pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList) {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList) {
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
@@ -10,7 +11,7 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         if self.targets_set {
             self.targets_viewed(list);
         } else {
-            // SAFETY: an open list.
+            // SAFETY: open command list.
             unsafe { list.list.OMSetRenderTargets(0, None, false, None) };
         }
         if self.topology_set {
@@ -33,7 +34,14 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         }
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn user_value(&self, compute: bool, slot: u8, root: RootType, dword: u32) -> u32 {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn user_value(
+        &self,
+        compute: bool,
+        slot: u8,
+        root: RootType,
+        dword: u32,
+    ) -> u32 {
         match (self.roots_ref(compute).get(usize::from(slot)), root) {
             (Some(Root::Table(handle)), RootType::Table) => match self.heap_of(*handle) {
                 Some(heap) => (handle - heap.start) as u32,
@@ -48,7 +56,6 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
             (Some(Root::Constants(c)), RootType::Constants) => {
                 c.get(dword as usize).copied().unwrap_or(0)
             }
-
             (_, RootType::Other(_)) => 0,
             _ => {
                 once!(
@@ -61,15 +68,22 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         }
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn structure_view_address(&self, compute: bool, slot: u8, dword: u32) -> Option<u64> {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn structure_view_address(
+        &self,
+        compute: bool,
+        slot: u8,
+        dword: u32,
+    ) -> Option<u64> {
         let Some(&Root::Table(table)) = self.roots_ref(compute).get(usize::from(slot)) else {
             return None;
         };
-        crate::Graphics::Descriptor::view(table + u64::from(dword) * 4)
+        crate::Graphics::Descriptor::view(table + (u64::from(dword) << 2))
             .as_ref()
             .and_then(crate::Graphics::Bvh::structure_view)
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn host_word(
         &self,
         compute: bool,
@@ -85,7 +99,6 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         if kind == USER_GROUP_BASE {
             return 0;
         }
-
         if kind == USER_QUAD_MASK {
             return self.quad_bits;
         }
@@ -112,7 +125,9 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         }
 
         let view = match self.roots_ref(compute).get(usize::from(slot)) {
-            Some(&Root::Table(table)) => crate::Graphics::Descriptor::view(table + u64::from(dword) * 4),
+            Some(&Root::Table(table)) => {
+                crate::Graphics::Descriptor::view(table + (u64::from(dword) << 2))
+            }
             _ => None,
         };
         let address = view
@@ -124,7 +139,12 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
             })
             .unwrap_or(0);
         if address == 0 {
-            once!(slot, dword, view = ?view, "buffer view address: a shader takes it of a view that is not there, it reads 0");
+            once!(
+                slot,
+                dword,
+                view = ?view,
+                "buffer view address: a shader takes it of a view that is not there, it reads 0"
+            );
         }
         if kind == USER_VIEW_ADDRESS {
             address as u32
@@ -143,38 +163,59 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
             0 => None,
             h => crate::Graphics::Descriptor::heap(h as This).host(),
         }?;
-        let mut addresses = std::mem::take(&mut self.scratch.addresses);
-        let mut constants = std::mem::take(&mut self.scratch.constants);
+        let roots = if compute {
+            &self.compute
+        } else {
+            &self.graphics
+        };
+        let addresses = &mut self.scratch.addresses;
+        let constants = &mut self.scratch.constants;
         addresses.clear();
         constants.clear();
-        for root in self.roots_ref(compute) {
+        for root in roots {
             match root {
                 Root::View(address, _) => addresses.push(*address),
                 Root::Constants(values) => constants.extend_from_slice(values),
                 _ => {}
             }
         }
-        let ready = crate::Graphics::CpuCost::timed(crate::Graphics::CpuCost::MEMORY, || {
-            crate::Graphics::Memory::ready(list, heap, &addresses, &constants, writes)
-        });
-        self.scratch.addresses = addresses;
-        self.scratch.constants = constants;
-        ready
+        crate::Graphics::CpuCost::timed(crate::Graphics::CpuCost::MEMORY, || {
+            crate::Graphics::Memory::ready(list, heap, addresses, constants, writes)
+        })
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn heap_of(&self, handle: u64) -> Option<&'static crate::Graphics::Descriptor::Heap> {
-        self.heaps
-            .iter()
-            .filter(|&&h| h != 0)
-            .map(|&h| crate::Graphics::Descriptor::heap(h as This))
-            .find(|h| h.index(handle).is_some())
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn heap_of(
+        &self,
+        handle: u64,
+    ) -> Option<&'static crate::Graphics::Descriptor::Heap> {
+        for &h in &self.heaps {
+            if h != 0 {
+                let heap = crate::Graphics::Descriptor::heap(h as This);
+                if heap.index(handle).is_some() {
+                    return Some(heap);
+                }
+            }
+        }
+        None
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn prepare(&mut self, list: &HostList, indexed: bool) -> bool {
+    #[inline(always)]
+    pub(in crate::Graphics::Commands::Draw) fn prepare(
+        &mut self,
+        list: &HostList,
+        indexed: bool,
+    ) -> bool {
         self.prepare_for(list, indexed, false)
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn prepare_for(&mut self, list: &HostList, indexed: bool, mesh: bool) -> bool {
+    #[inline]
+    pub(in crate::Graphics::Commands::Draw) fn prepare_for(
+        &mut self,
+        list: &HostList,
+        indexed: bool,
+        mesh: bool,
+    ) -> bool {
         if crate::Graphics::Pipeline::is_skipped(self.pipeline as This) {
             return false;
         }
@@ -202,7 +243,12 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         true
     }
 
-    pub(in crate::Graphics::Commands::Draw) fn input_buffers(&mut self, list: &HostList, slots: u32, indexed: bool) -> bool {
+    pub(in crate::Graphics::Commands::Draw) fn input_buffers(
+        &mut self,
+        list: &HostList,
+        slots: u32,
+        indexed: bool,
+    ) -> bool {
         let l = &list.list;
 
         let at = (
@@ -225,81 +271,76 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
                 shadow.used_by(list, *address, *len, Ask::sized(who, *len));
             }
         }
+
         if !vertex_stands {
             self.input_vertex = None;
             self.input_copies.retain(|c| c.0);
 
             let mut whole = true;
-            let mut views = [D3D12_VERTEX_BUFFER_VIEW::default(); 32];
-            let mut count = 0;
-            for (slot, (view, &v)) in views.iter_mut().zip(&self.vertex).enumerate() {
-                if slots & 1 << slot == 0 {
-                    continue;
+            let count = if slots == 0 {
+                0
+            } else {
+                (32 - slots.leading_zeros()) as usize
+            };
+            if count > 0 {
+                let mut views = [D3D12_VERTEX_BUFFER_VIEW::default(); 32];
+                let mut mask = slots;
+                while mask != 0 {
+                    let slot = mask.trailing_zeros() as usize;
+                    mask &= mask - 1;
+                    let v = self.vertex[slot];
+                    if v.address == 0 || v.size == 0 {
+                        continue;
+                    }
+                    let size = u64::from(v.size);
+                    let Some(shadow) = self.memo.find(v.address, size, Asker::Vertex) else {
+                        whole = false;
+                        continue;
+                    };
+                    shadow.refresh(list, v.address, size, Ask::sized(Who::Vertex, size));
+                    views[slot] = D3D12_VERTEX_BUFFER_VIEW {
+                        BufferLocation: shadow.gpu(v.address),
+                        SizeInBytes: v.size,
+                        StrideInBytes: v.stride,
+                    };
+                    self.input_copies.push((false, shadow, v.address, size));
                 }
-                count = slot + 1;
-                if v.address == 0 || v.size == 0 {
-                    continue;
-                }
-                let Some(shadow) = self.memo.find(v.address, u64::from(v.size), Asker::Vertex)
-                else {
-                    whole = false;
-                    continue;
-                };
-                shadow.refresh(
-                    list,
-                    v.address,
-                    u64::from(v.size),
-                    Ask::sized(Who::Vertex, u64::from(v.size)),
-                );
-                *view = D3D12_VERTEX_BUFFER_VIEW {
-                    BufferLocation: shadow.gpu(v.address),
-                    SizeInBytes: v.size,
-                    StrideInBytes: v.stride,
-                };
-                self.input_copies
-                    .push((false, shadow, v.address, u64::from(v.size)));
-            }
-            // SAFETY: an open list; the views name live host buffers.
-            unsafe {
-                if count > 0 {
-                    l.IASetVertexBuffers(0, Some(&views[..count]));
-                }
+                // SAFETY: open command list and live host vertex buffers.
+                unsafe { l.IASetVertexBuffers(0, Some(&views[..count])) };
             }
             if whole {
                 self.input_vertex = Some(vertex_key);
             }
         }
+
         if !index_stands {
             self.input_index = None;
             self.input_copies.retain(|c| !c.0);
             let v = self.index;
-            let Some(shadow) = self.memo.find(v.address, u64::from(v.size), Asker::Index) else {
+            let size = u64::from(v.size);
+            let Some(shadow) = self.memo.find(v.address, size, Asker::Index) else {
                 return false;
             };
-            shadow.refresh(
-                list,
-                v.address,
-                u64::from(v.size),
-                Ask::sized(Who::Index, u64::from(v.size)),
-            );
+            shadow.refresh(list, v.address, size, Ask::sized(Who::Index, size));
             let view = D3D12_INDEX_BUFFER_VIEW {
                 BufferLocation: shadow.gpu(v.address),
                 SizeInBytes: v.size,
                 Format: DXGI_FORMAT(v.format as i32),
             };
-            // SAFETY: an open list; the view names a live host buffer.
+            // SAFETY: open command list and live host index buffer.
             unsafe { l.IASetIndexBuffer(Some(&view)) };
-            self.input_copies
-                .push((true, shadow, v.address, u64::from(v.size)));
+            self.input_copies.push((true, shadow, v.address, size));
             self.input_index = Some(index_key);
         }
         true
     }
 
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn targets_used(&mut self, list: &HostList) {
         const RENDER_TARGET: u32 = 0x4;
         let depth_state = if self.depth == 0 { 0 } else { self.depth_state };
-        if self.targets_noted == Some((list.uses_key(), depth_state)) {
+        let key = (list.uses_key(), depth_state);
+        if self.targets_noted == Some(key) {
             return;
         }
         for &t in &self.targets {
@@ -308,26 +349,27 @@ pub(in crate::Graphics::Commands::Draw) fn set_again(&mut self, list: &HostList)
         if self.depth != 0 {
             crate::Graphics::List::uses(list, self.depth as This, depth_state);
         }
-        self.targets_noted = Some((list.uses_key(), depth_state));
+        self.targets_noted = Some(key);
     }
 
-
+    #[inline]
     pub(in crate::Graphics::Commands::Draw) fn ensure_heaps(&mut self, list: &HostList) {
         if self.host_heaps != self.heaps {
-            let heaps: Vec<Option<ID3D12DescriptorHeap>> = self
-                .heaps
-                .iter()
-                .filter(|&&h| h != 0)
-                .filter_map(|&h| crate::Graphics::Descriptor::heap(h as This).host())
-                .map(|h| Some(h.heap.clone()))
-                .collect();
-            heaps.iter().flatten().for_each(|h| list.keep(h));
-            // SAFETY: an open list and shader-visible heaps.
-            unsafe { list.list.SetDescriptorHeaps(&heaps) };
+            let mut heaps: [Option<ID3D12DescriptorHeap>; 2] = [None, None];
+            let mut len = 0usize;
+            for &h in &self.heaps {
+                if h != 0
+                    && let Some(host_heap) = crate::Graphics::Descriptor::heap(h as This).host()
+                {
+                    list.keep(&host_heap.heap);
+                    heaps[len] = Some(host_heap.heap.clone());
+                    len += 1;
+                }
+            }
+            // SAFETY: open command list and live shader-visible descriptor heaps.
+            unsafe { list.list.SetDescriptorHeaps(&heaps[..len]) };
             self.host_heaps = self.heaps;
             self.host_roots = [0; 2];
         }
     }
-
-    
 }

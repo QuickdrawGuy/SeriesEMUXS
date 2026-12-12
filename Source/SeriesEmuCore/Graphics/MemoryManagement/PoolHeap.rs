@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Once, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Mutex, Once, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC,
@@ -399,6 +399,24 @@ fn peer_limit(peers: &[(usize, u64)], target: usize) -> Option<u64> {
     }
 }
 
+/// Most card memory, across every range, that keeping neighbours apart may take over
+/// the fully shared layout.
+const APART_BUDGET: u64 = 200 << 20;
+
+/// What keeping neighbours apart takes in each range laid out (by the range's start).
+static APART_COSTS: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
+
+/// Takes `cost` for the range at `start` when it fits [`APART_BUDGET`] with the other
+/// ranges' (a range laid out again gives back what it held); false, and nothing taken,
+/// when it does not.
+fn apart_cost(start: usize, cost: u64) -> bool {
+    let mut costs = APART_COSTS.lock().unwrap_or_else(|e| e.into_inner());
+    let others: u64 = costs.iter().filter(|&(&s, _)| s != start).map(|(_, &c)| c).sum();
+    let fits = others + cost <= APART_BUDGET;
+    costs.insert(start, if fits { cost } else { 0 });
+    fits
+}
+
 fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
@@ -414,6 +432,81 @@ fn lay_out(
         size: u64,
         alignment: u64,
         heap: usize,
+        /// Bytes the member covers in the title's memory.
+        span: u64,
+    }
+
+    /// Places every member, largest first, at the lowest offset where it overlaps no
+    /// member but its peers.
+    fn pack(
+        ones: &[One],
+        order: &[usize],
+        peers: &[Vec<(usize, u64)>],
+    ) -> ([Vec<(u64, u64, usize)>; 3], Vec<u64>) {
+        let mut placed: [Vec<(u64, u64, usize)>; 3] = Default::default();
+        let mut ends: [Vec<u64>; 3] = [vec![0], vec![0], vec![0]];
+        let mut offsets = vec![0u64; ones.len()];
+
+        for &i in order {
+            let one = &ones[i];
+            let there = &mut placed[one.heap];
+            let bucket_ends = &mut ends[one.heap];
+            let my_peers = peers[i].as_slice();
+            let size = one.size;
+            let align = one.alignment;
+
+            let mut chosen = 0u64;
+            let mut min_next = 0u64;
+            let mut last_tried = u64::MAX;
+
+            for &raw_end in bucket_ends.iter() {
+                let at = raw_end.next_multiple_of(align);
+                if at == last_tried || at < min_next {
+                    continue;
+                }
+                last_tried = at;
+                let at_end = at + size;
+                let mut blocked = false;
+
+                for &(from, to, j) in there.iter() {
+                    if to <= at || from >= at_end {
+                        continue;
+                    }
+                    if let Some(limit) = peer_limit(my_peers, j) {
+                        let overlap = to.min(at_end) - from.max(at);
+                        if overlap <= limit {
+                            continue;
+                        }
+                        min_next = min_next.max(from.max(to.saturating_sub(limit)));
+                    } else {
+                        min_next = min_next.max(to);
+                    }
+                    blocked = true;
+                    break;
+                }
+
+                if !blocked {
+                    chosen = at;
+                    break;
+                }
+            }
+
+            offsets[i] = chosen;
+            let end = chosen + size;
+            there.push((chosen, end, i));
+            if let Err(spot) = bucket_ends.binary_search(&end) {
+                bucket_ends.insert(spot, end);
+            }
+        }
+        (placed, offsets)
+    }
+
+    /// Card memory the packed heaps take.
+    fn held_by(placed: &[Vec<(u64, u64, usize)>; 3]) -> u64 {
+        placed
+            .iter()
+            .map(|there| there.iter().map(|p| p.1).max().unwrap_or(0))
+            .sum()
     }
 
     let mut ones: Vec<One> = Vec::new();
@@ -469,6 +562,7 @@ fn lay_out(
             size,
             alignment,
             heap: if one_heap { 0 } else { kind(&m.desc) },
+            span: (m.end - address) as u64,
         });
     }
 
@@ -502,74 +596,55 @@ fn lay_out(
     }
     drop(on_page);
 
-    let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
-    // Members that share a page of the title's memory may overlap freely on the host, as the
-    // title has them (the byte-bounded overlap held hundreds of MB more card memory).
-    for &(later, earlier) in pair_common.keys() {
-        peers[later].push((earlier, u64::MAX));
+    // Members that share a page of the title's memory may overlap on the host. Two ways:
+    // `shared`: every such pair overlaps freely, as the title has them (the least card memory).
+    // `apart`: only pairs whose bytes mean the same on both sides do: two buffers (plain
+    // bytes), two textures of one shape (one host layout), or true aliases, members laid over
+    // most of each other in the title's memory (one reused for the other, never both in use
+    // at once). Neighbours that only touch at a page edge are both in use; overlapped on the
+    // host, where a texture keeps its texels the card's own way, each shows the other's bytes
+    // as garbage (coloured lines along edges and at the water's edge). `apart` places those
+    // side by side, while what that costs stays within [`APART_BUDGET`].
+    let mut shared: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
+    let mut apart: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
+    let mut kept_apart = 0usize;
+    for (&(later, earlier), &common) in &pair_common {
+        shared[later].push((earlier, u64::MAX));
+        let (a, b) = (&ones[later], &ones[earlier]);
+        let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
+            && b.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
+        let aliases = common.saturating_mul(2) >= a.span.min(b.span);
+        if buffers || aliases || same(&a.desc, &b.desc) {
+            apart[later].push((earlier, u64::MAX));
+        } else {
+            kept_apart += 1;
+        }
     }
-    for list in &mut peers {
+    for list in shared.iter_mut().chain(apart.iter_mut()) {
         if list.len() > 8 {
             list.sort_unstable_by_key(|&(earlier, _)| earlier);
         }
     }
 
     let heaps_n = if one_heap { 1 } else { 3 };
-    let mut placed: [Vec<(u64, u64, usize)>; 3] = Default::default();
-    let mut ends: [Vec<u64>; 3] = [vec![0], vec![0], vec![0]];
-    let mut offsets = vec![0u64; ones.len()];
-
-    for &i in &order {
-        let one = &ones[i];
-        let there = &mut placed[one.heap];
-        let bucket_ends = &mut ends[one.heap];
-        let my_peers = peers[i].as_slice();
-        let size = one.size;
-        let align = one.alignment;
-
-        let mut chosen = 0u64;
-        let mut min_next = 0u64;
-        let mut last_tried = u64::MAX;
-
-        for &raw_end in bucket_ends.iter() {
-            let at = raw_end.next_multiple_of(align);
-            if at == last_tried || at < min_next {
-                continue;
-            }
-            last_tried = at;
-            let at_end = at + size;
-            let mut blocked = false;
-
-            for &(from, to, j) in there.iter() {
-                if to <= at || from >= at_end {
-                    continue;
-                }
-                if let Some(limit) = peer_limit(my_peers, j) {
-                    let overlap = to.min(at_end) - from.max(at);
-                    if overlap <= limit {
-                        continue;
-                    }
-                    min_next = min_next.max(from.max(to.saturating_sub(limit)));
-                } else {
-                    min_next = min_next.max(to);
-                }
-                blocked = true;
-                break;
-            }
-
-            if !blocked {
-                chosen = at;
-                break;
-            }
+    let (placed, offsets) = if kept_apart == 0 {
+        apart_cost(range.0, 0);
+        pack(&ones, &order, &shared)
+    } else {
+        let strict = pack(&ones, &order, &apart);
+        let loose = pack(&ones, &order, &shared);
+        let cost = held_by(&strict.0).saturating_sub(held_by(&loose.0));
+        if apart_cost(range.0, cost) {
+            strict
+        } else {
+            tracing::debug!(
+                "alias pool: {:#x}: keeping {kept_apart} neighbour pairs apart would take {} MB more; shared",
+                range.0,
+                cost >> 20,
+            );
+            loose
         }
-
-        offsets[i] = chosen;
-        let end = chosen + size;
-        there.push((chosen, end, i));
-        if let Err(spot) = bucket_ends.binary_search(&end) {
-            bucket_ends.insert(spot, end);
-        }
-    }
+    };
 
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
         [D3D12_HEAP_FLAG_NONE; 3]

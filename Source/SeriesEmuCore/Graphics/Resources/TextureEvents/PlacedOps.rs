@@ -1,5 +1,9 @@
 use super::*;
 
+use std::sync::atomic::AtomicBool;
+
+static HAS_LACKING: AtomicBool = AtomicBool::new(false);
+
 pub(in crate::Graphics::Resources::TextureEvents) fn with_runs<R>(
     address: u64,
     size: usize,
@@ -14,7 +18,7 @@ pub(in crate::Graphics::Resources::TextureEvents) fn with_runs<R>(
             read.resize(size, 0);
         }
         let bytes = &mut read[..size];
-        let mut missing = 0;
+        let mut missing = 0u64;
         for &(at, len) in runs {
             let (at, len) = (at as usize, len as usize);
             let Some(piece) = bytes.get_mut(at..at + len) else {
@@ -23,13 +27,18 @@ pub(in crate::Graphics::Resources::TextureEvents) fn with_runs<R>(
             let from = address + at as u64;
             if !crate::Graphics::Host::read_title(from as *const u8, piece) {
                 add(UNREADABLE + reader as usize, 1);
-                if false || filled_on() {
-                    missing += (len as u64)
-                        .saturating_sub(crate::Graphics::Texture::mapped_bytes(from as *const u8, len));
+                if filled_on() {
+                    missing += (len as u64).saturating_sub(
+                        crate::Graphics::Texture::mapped_bytes(from as *const u8, len),
+                    );
                 }
-
                 piece.fill(0);
-                crate::Graphics::Host::copy_mapped(piece.as_mut_ptr(), from as *const u8, len, false);
+                crate::Graphics::Host::copy_mapped(
+                    piece.as_mut_ptr(),
+                    from as *const u8,
+                    len,
+                    false,
+                );
             }
         }
         let out = f(bytes);
@@ -41,7 +50,10 @@ pub(in crate::Graphics::Resources::TextureEvents) fn with_runs<R>(
     })
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn complete_from(address: u64, shape: &Shape) -> u32 {
+pub(in crate::Graphics::Resources::TextureEvents) fn complete_from(
+    address: u64,
+    shape: &Shape,
+) -> u32 {
     let there = |pieces: &[(u64, u64)]| {
         pieces.iter().all(|&(at, len)| {
             crate::Graphics::Texture::mapped_bytes((address + at) as *const u8, len as usize) >= len
@@ -55,26 +67,34 @@ pub(in crate::Graphics::Resources::TextureEvents) fn complete_from(address: u64,
         .unwrap_or(NONE_THERE)
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn filled_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
-            
-            .map_or(true, |v| {
-                !matches!(
-                    v.trim(),
-                    "0" | "false" | "off" | "no" | "FALSE" | "OFF" | "NO"
-                )
-            });
-        tracing::info!(
-            on,
-            "textures: views start at the first level whose bytes are there"
-        );
-        on
-    })
+#[cold]
+#[inline(never)]
+fn init_filled_on() -> bool {
+    let on = Err::<String, std::env::VarError>(std::env::VarError::NotPresent).map_or(true, |v| {
+        !matches!(
+            v.trim(),
+            "0" | "false" | "off" | "no" | "FALSE" | "OFF" | "NO"
+        )
+    });
+    tracing::info!(
+        on,
+        "textures: views start at the first level whose bytes are there"
+    );
+    on
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn shown_from(held: u32, present: u32, end: u32) -> u32 {
+#[inline(always)]
+pub(in crate::Graphics::Resources::TextureEvents) fn filled_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(init_filled_on)
+}
+
+#[inline(always)]
+pub(in crate::Graphics::Resources::TextureEvents) fn shown_from(
+    held: u32,
+    present: u32,
+    end: u32,
+) -> u32 {
     if filled_on() {
         shown_from_levels(held, present, end)
     } else {
@@ -82,7 +102,12 @@ pub(in crate::Graphics::Resources::TextureEvents) fn shown_from(held: u32, prese
     }
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn shown_from_levels(held: u32, present: u32, end: u32) -> u32 {
+#[inline(always)]
+pub(in crate::Graphics::Resources::TextureEvents) fn shown_from_levels(
+    held: u32,
+    present: u32,
+    end: u32,
+) -> u32 {
     if present > held && present < end {
         present
     } else {
@@ -98,14 +123,19 @@ pub(in crate::Graphics::Resources::TextureEvents) const WATCH_FRAMES: u64 = 8;
 
 pub(in crate::Graphics::Resources::TextureEvents) const WATCH_MOST: usize = 256;
 
-pub(in crate::Graphics::Resources::TextureEvents) static LACKING: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+pub(in crate::Graphics::Resources::TextureEvents) static LACKING: Mutex<BTreeSet<u64>> =
+    Mutex::new(BTreeSet::new());
 
-pub(in crate::Graphics::Resources::TextureEvents) static FILLED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
+pub(in crate::Graphics::Resources::TextureEvents) static FILLED: [AtomicU64; 3] =
+    [const { AtomicU64::new(0) }; 3];
 
-pub(in crate::Graphics::Resources::TextureEvents) static FILLED_REMAKES: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
+pub(in crate::Graphics::Resources::TextureEvents) static FILLED_REMAKES: Mutex<BTreeSet<u64>> =
+    Mutex::new(BTreeSet::new());
 
-pub(in crate::Graphics::Resources::TextureEvents) static FILLED_REMAKES_COUNT: AtomicUsize = AtomicUsize::new(0);
+pub(in crate::Graphics::Resources::TextureEvents) static FILLED_REMAKES_COUNT: AtomicUsize =
+    AtomicUsize::new(0);
 
+#[inline]
 pub(crate) fn take_filled_remake(handle: u64) -> bool {
     if FILLED_REMAKES_COUNT.load(Relaxed) == 0 {
         return false;
@@ -118,26 +148,38 @@ pub(crate) fn take_filled_remake(handle: u64) -> bool {
     hit
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn lacking() -> std::sync::MutexGuard<'static, BTreeSet<u64>> {
+#[inline(always)]
+pub(in crate::Graphics::Resources::TextureEvents) fn lacking()
+-> std::sync::MutexGuard<'static, BTreeSet<u64>> {
     LACKING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cold]
+#[inline(never)]
+fn log_filled_read(reads: u64, address: u64, held: u32, first_with_bytes: u32) {
+    tracing::info!(
+        reads,
+        remade = FILLED[1].load(Relaxed),
+        read_again = FILLED[2].load(Relaxed),
+        address = format_args!("{address:#x}"),
+        held,
+        first_with_bytes,
+        "textures: a read found levels without bytes; its views start at the first level with bytes"
+    );
 }
 
 pub(in crate::Graphics::Resources::TextureEvents) fn filled_read(late: &Late, before: u32) {
     let (held, end) = (late.shape.held, late.shape.base + late.shape.levels);
     let now = late.hosted.present.load(Relaxed);
     if now != held {
-        lacking().insert(late.address);
+        {
+            let mut l = lacking();
+            l.insert(late.address);
+            HAS_LACKING.store(true, std::sync::atomic::Ordering::Release);
+        }
         let n = FILLED[0].fetch_add(1, Relaxed) + 1;
         if n.is_power_of_two() {
-            tracing::info!(
-                reads = n,
-                remade = FILLED[1].load(Relaxed),
-                read_again = FILLED[2].load(Relaxed),
-                address = format_args!("{:#x}", late.address),
-                held,
-                first_with_bytes = now,
-                "textures: a read found levels without bytes; its views start at the first level with bytes"
-            );
+            log_filled_read(n, late.address, held, now);
         }
     }
     if shown_from_levels(held, before, end) == shown_from_levels(held, now, end) {
@@ -150,6 +192,9 @@ pub(in crate::Graphics::Resources::TextureEvents) fn filled_read(late: &Late, be
 }
 
 pub(in crate::Graphics::Resources::TextureEvents) fn filled_watch() {
+    if !HAS_LACKING.load(std::sync::atomic::Ordering::Acquire) {
+        return;
+    }
     static LAST: AtomicU64 = AtomicU64::new(0);
     let frame = crate::Graphics::Frame::current();
     let last = LAST.load(Relaxed);
@@ -160,7 +205,14 @@ pub(in crate::Graphics::Resources::TextureEvents) fn filled_watch() {
     {
         return;
     }
-    let addresses: Vec<u64> = lacking().iter().copied().take(WATCH_MOST).collect();
+    let addresses: Vec<u64> = {
+        let l = lacking();
+        if l.is_empty() {
+            HAS_LACKING.store(false, std::sync::atomic::Ordering::Release);
+            return;
+        }
+        l.iter().copied().take(WATCH_MOST).collect()
+    };
     let mut done = Vec::new();
     for address in addresses {
         let Some((shape, hosted)) = with_registry(|r| {
@@ -176,7 +228,6 @@ pub(in crate::Graphics::Resources::TextureEvents) fn filled_watch() {
             done.push(address);
             continue;
         }
-
         if present == NEVER_READ || hosted.queued.load(Relaxed) > 0 {
             continue;
         }
@@ -208,6 +259,9 @@ pub(in crate::Graphics::Resources::TextureEvents) fn filled_watch() {
         let mut l = lacking();
         for address in done {
             l.remove(&address);
+        }
+        if l.is_empty() {
+            HAS_LACKING.store(false, std::sync::atomic::Ordering::Release);
         }
     }
 }
@@ -242,30 +296,26 @@ pub(crate) fn placed(view: &View) {
         told(address);
         return;
     };
-    let (kind, refill, others) = with_registry(|r| {
+    let (kind, refill) = with_registry(|r| {
         let found = match r.entries.get(&address) {
             Some(e) if e.key == key && e.first == first => (AGAIN, Some(e.hosted.clone())),
             Some(e) if e.key == key => (LEVELS, None),
             Some(_) => (OTHER, None),
             None => (NEW, None),
         };
-
-        let others: Vec<(u64, u64)> = r
+        let has_overlap = r
             .meeting(address, address + shape.len.max(1))
             .into_iter()
-            .filter(|&a| a != address)
-            .filter_map(|a| r.entries.get(&a).map(|e| (a, e.serial)))
-            .collect();
-        if !others.is_empty() {
+            .any(|a| a != address && r.entries.contains_key(&a));
+        if has_overlap {
             add(OVERLAPS, 1);
         }
-        (found.0, found.1, others)
+        found
     });
     add(EVENTS + kind, 1);
     let refilled = refill.is_some();
     let hosted = match refill {
         Some(h) => h,
-
         None => match Hosted::make(&shape, kind) {
             Some(h) => Arc::new(h),
             None => {
@@ -312,7 +362,6 @@ pub(crate) fn placed(view: &View) {
             (e.hash, e.frame, e.serial, e.kind) = (hash, frame, serial, kind);
         }
 
-
         hosted.queued.fetch_add(1, Relaxed);
         let late = Late::new(hosted, shape, address);
         with_queue(|q| {
@@ -324,9 +373,9 @@ pub(crate) fn placed(view: &View) {
         let _zone = crate::Profiling::zone!("texture events: the placement handed to the reader");
         send_late(&late);
     });
-    let _ = others;
 }
 
+#[inline]
 pub(crate) fn slot_writing(handle: u64, key: u64) {
     with_registry(|r| {
         r.forget_creation_slot(handle);
@@ -334,10 +383,12 @@ pub(crate) fn slot_writing(handle: u64, key: u64) {
     });
 }
 
+#[inline]
 pub(crate) fn slot_written(handle: u64) {
     with_queue(|q| q.mirrors.push(handle));
 }
 
+#[inline]
 pub(crate) fn left(view: &View) {
     if let View::Placed(false, resource, desc) = view
         && resource[0] != BUFFER
@@ -350,6 +401,7 @@ pub(crate) fn left(view: &View) {
     }
 }
 
+#[inline]
 pub(in crate::Graphics::Resources::TextureEvents) fn told(address: u64) {
     crate::Graphics::Descriptor::Stage::changed(address, address + 1);
 }
@@ -357,28 +409,29 @@ pub(in crate::Graphics::Resources::TextureEvents) fn told(address: u64) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Miss {
     NoEntry,
-
     Other,
-
     NoMemory,
-
     Creation,
 }
 
+#[inline]
 pub(crate) fn lookup(view: &View) -> Result<(Arc<Hosted>, [u32; 10]), Miss> {
     with_registry(|r| find(r, view)).take()
 }
 
 pub(crate) struct Found {
-    pub(in crate::Graphics::Resources::TextureEvents) texture: Result<(Arc<Hosted>, [u32; 10]), Miss>,
-
+    pub(in crate::Graphics::Resources::TextureEvents) texture:
+        Result<(Arc<Hosted>, [u32; 10]), Miss>,
     pub(in crate::Graphics::Resources::TextureEvents) miss: Option<usize>,
-
     pub(in crate::Graphics::Resources::TextureEvents) clamped: bool,
 }
 
 impl Found {
-    pub(in crate::Graphics::Resources::TextureEvents) fn none(miss: Miss, count: Option<usize>) -> Found {
+    #[inline(always)]
+    pub(in crate::Graphics::Resources::TextureEvents) fn none(
+        miss: Miss,
+        count: Option<usize>,
+    ) -> Found {
         Found {
             texture: Err(miss),
             miss: count,
@@ -386,6 +439,7 @@ impl Found {
         }
     }
 
+    #[inline]
     pub(crate) fn take(self) -> Result<(Arc<Hosted>, [u32; 10]), Miss> {
         if self.clamped {
             add(CLAMPED, 1);
@@ -442,7 +496,13 @@ pub(in crate::Graphics::Resources::TextureEvents) fn find(r: &Registry, view: &V
     }
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) fn from_level(w: &mut [u32; 10], base: u32, held: u32, levels: u32) -> bool {
+#[inline]
+pub(in crate::Graphics::Resources::TextureEvents) fn from_level(
+    w: &mut [u32; 10],
+    base: u32,
+    held: u32,
+    levels: u32,
+) -> bool {
     let clamp_at = match w[1] {
         2 | 8 | 9 => 6,
         3 | 10 => 8,
@@ -468,15 +528,18 @@ pub(in crate::Graphics::Resources::TextureEvents) fn from_level(w: &mut [u32; 10
     true
 }
 
+#[inline]
 pub(crate) fn unshown(handle: u64) {
     with_registry(|r| r.forget_shown(handle));
 }
 
+#[inline]
 pub(crate) fn not_shown(handle: u64) {
     with_registry(|r| r.forget_slot(handle));
     not_held(handle);
 }
 
+#[inline]
 pub(crate) fn not_held(handle: u64) {
     if HOLDING.load(Relaxed) > 0
         && let Some(h) = held().remove(&handle)
@@ -490,9 +553,11 @@ pub(in crate::Graphics::Resources::TextureEvents) struct Shown {
     pub(in crate::Graphics::Resources::TextureEvents) address: u64,
     pub(in crate::Graphics::Resources::TextureEvents) key: [u32; 14],
     pub(in crate::Graphics::Resources::TextureEvents) view: [u32; 10],
-    pub(in crate::Graphics::Resources::TextureEvents) mip_id: Option<crate::Graphics::Mips::MipIdentity>,
+    pub(in crate::Graphics::Resources::TextureEvents) mip_id:
+        Option<crate::Graphics::Mips::MipIdentity>,
 }
 
+#[inline]
 pub(in crate::Graphics::Resources::TextureEvents) fn is_same_mip_texture(
     address: u64,
     new_mip_id: Option<crate::Graphics::Mips::MipIdentity>,
@@ -503,51 +568,41 @@ pub(in crate::Graphics::Resources::TextureEvents) fn is_same_mip_texture(
 }
 
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_SAME: usize = 0;
-
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_NOTHING: usize = 1;
-
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_COPIED: usize = 2;
-
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_OTHER: usize = 3;
-
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_IN_PLACE: usize = 4;
-
 pub(in crate::Graphics::Resources::TextureEvents) const SHOWED_MOVED: usize = 5;
 
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_NOTHING: usize = 0;
-
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_OTHER: usize = 1;
-
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_OTHER_VIEW: usize = 2;
-
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_NO_TEXTURE: usize = 3;
-
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_REVERTED: usize = 4;
-
 pub(in crate::Graphics::Resources::TextureEvents) const GAVE_UP_NOT_MADE: usize = 5;
 
 pub(in crate::Graphics::Resources::TextureEvents) struct Held {
     pub(in crate::Graphics::Resources::TextureEvents) key: u64,
     pub(in crate::Graphics::Resources::TextureEvents) hosted: Arc<Hosted>,
-
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) started: u64,
     #[allow(dead_code)]
     pub(in crate::Graphics::Resources::TextureEvents) frame: u64,
-
     pub(in crate::Graphics::Resources::TextureEvents) due: bool,
-
     pub(in crate::Graphics::Resources::TextureEvents) nothing: bool,
 }
 
 impl Held {
+    #[inline(always)]
     pub(in crate::Graphics::Resources::TextureEvents) fn flipped(&self) {
         add(FLIPS, 1);
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::Resources::TextureEvents) fn given_up(&self, why: usize) {
         add(GIVEN_UP + why, 1);
     }
 }
 
-pub(in crate::Graphics::Resources::TextureEvents) static HELD: Mutex<BTreeMap<u64, Held>> = Mutex::new(BTreeMap::new());
+pub(in crate::Graphics::Resources::TextureEvents) static HELD: Mutex<BTreeMap<u64, Held>> =
+    Mutex::new(BTreeMap::new());

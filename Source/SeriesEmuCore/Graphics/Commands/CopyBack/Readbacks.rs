@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, VecDeque};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Mutex, RwLock};
 
 use windows::Win32::Graphics::Direct3D12::*;
@@ -10,37 +10,31 @@ use crate::Graphics::Shadow::Shadow;
 macro_rules! once {
     ($($arg:tt)*) => {{
         static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| tracing::warn!($($arg)*));
+        if !ONCE.is_completed() {
+            #[cold]
+            #[inline(never)]
+            fn emit(once: &'static std::sync::Once, f: impl FnOnce()) {
+                once.call_once(f);
+            }
+            emit(&ONCE, || tracing::warn!($($arg)*));
+        }
     }};
 }
 
 pub(crate) struct Readback {
     pub(crate) start: usize,
     pub(crate) len: usize,
-
-
     alive: Mutex<bool>,
-
-
     buffers: Mutex<Vec<(ID3D12Resource, u64)>>,
-
     in_air: Mutex<VecDeque<u64>>,
-
     landed_sent: AtomicU64,
-
     sent: AtomicU64,
-
     seq: AtomicU64,
-
     hash: Mutex<Option<[u8; 32]>>,
-
-
-
-
 }
 
-
 impl Readback {
+    #[inline(always)]
     pub(crate) fn copy_made(&self, shadow: &Arc<Shadow>) {
         let _ = shadow;
     }
@@ -53,7 +47,10 @@ impl Readback {
             b.1 = number;
             return Some(b.0.clone());
         }
-        let buffer = host.read_back_buffer(crate::Graphics::HostMemory::Pool::ReadBack, self.len as u64)?;
+        let buffer = host.read_back_buffer(
+            crate::Graphics::HostMemory::Pool::ReadBack,
+            self.len as u64,
+        )?;
         crate::Graphics::Host::name(&buffer, || {
             format!(
                 "readback object {:#x}+{:#x}, copied back",
@@ -70,13 +67,14 @@ impl Readback {
 }
 
 static OBJECTS: RwLock<BTreeMap<usize, Arc<Readback>>> = RwLock::new(BTreeMap::new());
-
 static ANY: AtomicBool = AtomicBool::new(false);
 
+#[inline(always)]
 fn objects() -> std::sync::RwLockReadGuard<'static, BTreeMap<usize, Arc<Readback>>> {
     OBJECTS.read().unwrap_or_else(|e| e.into_inner())
 }
 
+#[inline(always)]
 fn objects_mut() -> std::sync::RwLockWriteGuard<'static, BTreeMap<usize, Arc<Readback>>> {
     OBJECTS.write().unwrap_or_else(|e| e.into_inner())
 }
@@ -98,13 +96,11 @@ const LATENCY_FRAMES: usize = 15;
 const LATENCY_MOST: usize = 16;
 const GONE: usize = 17;
 const NOT_MAPPED: usize = 18;
-
 const READ_CURRENT: usize = 19;
 const READ_IN_AIR: usize = 20;
 const READ_NOTHING: usize = 23;
 const READ_NEVER: usize = 24;
 const WRITE_LOCKS: usize = 25;
-
 const CLOSES: usize = 26;
 const CLOSE_UNCHANGED: usize = 27;
 const CPU_WRITES: usize = 28;
@@ -112,15 +108,14 @@ const CPU_WRITE_BYTES: usize = 29;
 const CPU_WRITES_IN_AIR: usize = 30;
 const CPU_WRITES_NO_COPY: usize = 31;
 const CLOSE_NOT_JUDGED: usize = 32;
-
 const N: usize = 41;
 
 static EVER: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 
+#[inline(always)]
 fn add(i: usize, n: u64) {
     EVER[i].fetch_add(n, Relaxed);
 }
-
 
 pub(crate) fn created(start: usize, len: usize, coherent: bool) {
     let rb = Arc::new(Readback {
@@ -154,7 +149,7 @@ pub(crate) fn created(start: usize, len: usize, coherent: bool) {
         }
         if replaced.is_empty() {
             map.insert(start, rb);
-            ANY.store(true, Relaxed);
+            ANY.store(true, Release);
             None
         } else {
             Some((rb, replaced))
@@ -167,7 +162,7 @@ pub(crate) fn created(start: usize, len: usize, coherent: bool) {
         *rb.hash.lock().unwrap_or_else(|e| e.into_inner()) = title_hash(&rb);
         let mut map = objects_mut();
         map.insert(start, rb);
-        ANY.store(true, Relaxed);
+        ANY.store(true, Release);
     }
     add(MADE + usize::from(coherent), 1);
     add(MADE_BYTES + usize::from(coherent), len as u64);
@@ -183,23 +178,32 @@ pub(crate) fn created(start: usize, len: usize, coherent: bool) {
     );
 }
 
+#[inline]
 pub(crate) fn at(start: usize) -> Option<Arc<Readback>> {
-    if !ANY.load(Relaxed) {
+    if !ANY.load(Acquire) {
         return None;
     }
     objects().get(&start).cloned()
 }
 
+#[inline]
 pub(crate) fn of(start: usize, len: usize) -> Option<Arc<Readback>> {
     at(start).filter(|r| r.len == len)
 }
 
 pub(crate) fn released(start: usize) -> bool {
-    if !ANY.load(Relaxed) {
+    if !ANY.load(Acquire) {
         return false;
     }
-    let Some(rb) = objects_mut().remove(&start) else {
-        return false;
+    let rb = {
+        let mut map = objects_mut();
+        let Some(rb) = map.remove(&start) else {
+            return false;
+        };
+        if map.is_empty() {
+            ANY.store(false, Release);
+        }
+        rb
     };
     *rb.alive.lock().unwrap_or_else(|e| e.into_inner()) = false;
     add(RELEASED, 1);
@@ -211,7 +215,7 @@ fn merge_ranges(ranges: &mut Vec<(usize, usize)>) {
     if ranges.len() <= 1 {
         return;
     }
-    ranges.sort_unstable_by_key(|&(from, to)| (from, to));
+    ranges.sort_unstable();
     let mut out = 0;
     for i in 1..ranges.len() {
         let (from, to) = ranges[i];
@@ -229,24 +233,19 @@ pub(super) struct Span {
     rb: Arc<Readback>,
     shadow: Arc<Shadow>,
     buffer: ID3D12Resource,
-
     ranges: Vec<(usize, usize)>,
-
 }
 
 pub(crate) struct Back {
     rb: Arc<Readback>,
-
     _shadow: Arc<Shadow>,
     buffer: ID3D12Resource,
-
     ranges: Vec<(usize, usize)>,
-
     frame: u64,
 }
 
 pub(super) fn copies(host: &Host, runs: &[&HostList], number: u64) -> Vec<Span> {
-    if !ANY.load(Relaxed) {
+    if !ANY.load(Acquire) {
         return Vec::new();
     }
     let mut spans: Vec<(Arc<Shadow>, Arc<Readback>, Vec<(usize, usize)>)> = Vec::new();
@@ -268,9 +267,10 @@ pub(super) fn copies(host: &Host, runs: &[&HostList], number: u64) -> Vec<Span> 
             }
         }
     }
-    if !spans.is_empty() {
-        add(WRITER_SUBMISSIONS, 1);
+    if spans.is_empty() {
+        return Vec::new();
     }
+    add(WRITER_SUBMISSIONS, 1);
     let mut out = Vec::with_capacity(spans.len());
     for (shadow, rb, mut ranges) in spans {
         merge_ranges(&mut ranges);
@@ -298,8 +298,7 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, copies: &[Span]) {
     if copies.is_empty() {
         return;
     }
-    // SAFETY: an open list; the card buffers and read-back buffers are live
-
+    // SAFETY: open command list; card and readback buffers live for the submission.
     unsafe {
         list.ResourceBarrier(&[D3D12_RESOURCE_BARRIER {
             Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
@@ -319,6 +318,7 @@ pub(super) fn record(list: &ID3D12GraphicsCommandList, copies: &[Span]) {
     }
 }
 
+#[inline]
 pub(super) fn not_recorded(copies: &[Span]) {
     add(NO_LIST, copies.len() as u64);
 }
@@ -328,19 +328,16 @@ pub(super) fn recorded(last: &HostList, copies: Vec<Span>, frame: u64) {
         return;
     }
     let mut backs = Vec::with_capacity(copies.len());
+    let mut total_bytes = 0u64;
+    let count = copies.len() as u64;
     for c in copies {
-        let compare = false;
-        if compare {
-        } else {
-            let bytes: u64 = c.ranges.iter().map(|&(from, to)| (to - from) as u64).sum();
-            add(COPIES, 1);
-            add(COPY_BYTES, bytes);
-            c.rb.sent.fetch_add(1, Relaxed);
-            c.rb.in_air
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push_back(frame);
-        }
+        let bytes: u64 = c.ranges.iter().map(|&(from, to)| (to - from) as u64).sum();
+        total_bytes += bytes;
+        c.rb.sent.fetch_add(1, Relaxed);
+        c.rb.in_air
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push_back(frame);
         backs.push(Back {
             rb: c.rb,
             _shadow: c.shadow,
@@ -349,18 +346,29 @@ pub(super) fn recorded(last: &HostList, copies: Vec<Span>, frame: u64) {
             frame,
         });
     }
+    add(COPIES, count);
+    add(COPY_BYTES, total_bytes);
     last.defer_readback_backs(backs);
 }
 
 fn title_hash(rb: &Readback) -> Option<[u8; 32]> {
+    const KEEP_CAP: usize = 4 << 20;
     thread_local! {
         static SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     SCRATCH.with(|s| {
         let mut s = s.borrow_mut();
-        s.resize(rb.len, 0);
-        crate::Graphics::Host::read_title(rb.start as *const u8, &mut s)
-            .then(|| *blake3::hash(&s).as_bytes())
+        if s.len() < rb.len {
+            s.resize(rb.len, 0);
+        }
+        let slice = &mut s[..rb.len];
+        let out = crate::Graphics::Host::read_title(rb.start as *const u8, slice)
+            .then(|| *blake3::hash(slice).as_bytes());
+        if s.capacity() > KEEP_CAP {
+            s.truncate(KEEP_CAP);
+            s.shrink_to(KEEP_CAP);
+        }
+        out
     })
 }
 
@@ -391,8 +399,7 @@ pub(crate) fn land(backs: Vec<Back>) {
             Begin: first,
             End: last,
         };
-        // SAFETY: our read-back buffer, written by the submission that has
-
+        // SAFETY: readback buffer written by completed submission.
         if unsafe { back.buffer.Map(0, Some(&read), Some(&mut data)) }.is_err() || data.is_null() {
             drop(alive);
             add(NOT_MAPPED, 1);
@@ -405,7 +412,7 @@ pub(crate) fn land(backs: Vec<Back>) {
             let len = to - from;
             let at = rb.start + from;
             crate::Graphics::Watch::our_write(at, len, || {
-                // SAFETY: `[from, to)` lies inside the mapped `[first, last)` range above.
+                // SAFETY: `[from, to)` lies inside mapped `[first, last)`.
                 crate::Graphics::Host::write_mapped(
                     at as *mut u8,
                     unsafe { data.cast::<u8>().add(from) },
@@ -414,7 +421,7 @@ pub(crate) fn land(backs: Vec<Back>) {
             });
             total_bytes += len as u64;
         }
-        // SAFETY: mapped above; nothing written.
+        // SAFETY: paired with `Map` above.
         unsafe { back.buffer.Unmap(0, None) };
 
         *rb.hash.lock().unwrap_or_else(|e| e.into_inner()) = title_hash(rb);
@@ -426,22 +433,31 @@ pub(crate) fn land(backs: Vec<Back>) {
     }
 }
 
+#[inline]
 pub(crate) fn sent_up(rb: &Readback, bytes: &[u8]) {
     *rb.hash.lock().unwrap_or_else(|e| e.into_inner()) = Some(*blake3::hash(bytes).as_bytes());
     rb.seq.fetch_add(2, Relaxed);
 }
 
-pub(crate) fn locked(rb: &Readback, read: bool) {
-    if !read {
-        add(WRITE_LOCKS, 1);
-        static SAID: std::sync::Once = std::sync::Once::new();
+#[cold]
+#[inline(never)]
+fn log_write_lock(start: usize, len: usize) {
+    static SAID: std::sync::Once = std::sync::Once::new();
+    if !SAID.is_completed() {
         SAID.call_once(|| {
             tracing::debug!(
-                start = format_args!("{:#x}", rb.start),
-                len = rb.len,
+                start = format_args!("{start:#x}"),
+                len,
                 "readback objects: a lock that may write on one (its close sends a CPU write up; said once; counted)"
             );
         });
+    }
+}
+
+pub(crate) fn locked(rb: &Readback, read: bool) {
+    if !read {
+        add(WRITE_LOCKS, 1);
+        log_write_lock(rb.start, rb.len);
         return;
     }
     let in_air = rb
@@ -452,32 +468,21 @@ pub(crate) fn locked(rb: &Readback, read: bool) {
         .copied();
     let landed = rb.landed_sent.load(Relaxed);
     let frame = crate::Graphics::Frame::current();
-    let found = match (landed, in_air) {
-        (0, None) => {
-            add(READ_NEVER, 1);
-            3
-        }
-        (0, Some(_)) => {
-            add(READ_NOTHING, 1);
-            2
-        }
+    match (landed, in_air) {
+        (0, None) => add(READ_NEVER, 1),
+        (0, Some(_)) => add(READ_NOTHING, 1),
         (_, Some(_)) => {
             let age = frame.saturating_sub(landed - 1).clamp(1, 3);
             add(READ_IN_AIR + age as usize - 1, 1);
-            1
         }
-        (_, None) => {
-            add(READ_CURRENT, 1);
-            0
-        }
-    };
-    let _ = found;
+        (_, None) => add(READ_CURRENT, 1),
+    }
 }
 
 pub(crate) fn closing(rb: &Readback) {
     add(CLOSES, 1);
     let seq = rb.seq.load(Relaxed);
-    let now = if seq % 2 == 0 { title_hash(rb) } else { None };
+    let now = if (seq & 1) == 0 { title_hash(rb) } else { None };
     let Some(now) = now.filter(|_| rb.seq.load(Relaxed) == seq) else {
         add(CLOSE_NOT_JUDGED, 1);
         return;
@@ -500,9 +505,6 @@ pub(crate) fn closing(rb: &Readback) {
         add(CPU_WRITES_NO_COPY, 1);
     }
 }
-
-
-
 
 #[cfg(test)]
 mod Tests {

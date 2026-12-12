@@ -29,13 +29,13 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
             });
             return None;
         }
-        let Some((_, shape, hosted)) = r.shown.clone() else {
+        let Some((_, shape, hosted)) = r.shown.as_ref() else {
             premise(NOT_READ, || {
                 format!("level {level} of loaded handle {handle:#x} asked for: it has no texture")
             });
             return None;
         };
-        let Some(plan) = plan(&shape, &hosted, level) else {
+        let Some(plan) = plan(shape, hosted, level) else {
             premise(NOT_READ, || {
                 format!("level {level} of loaded handle {handle:#x} asked for: it does not hold it")
             });
@@ -55,13 +55,12 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
                     };
                     at.push((sub, f));
                 }
-                // SAFETY: the upload memory's mapping holds each footprint
-
+                // SAFETY: upload memory mapping holds each footprint in `at`.
                 let bytes = unsafe { tight(u.base, &at, plan.rows, plan.row_bytes) };
                 add(IMAGES_UPLOAD, 1);
                 Some(Got::Image(plan.image(bytes)))
             }
-            None if l.sent => Some(Got::Card(hosted, plan)),
+            None if l.sent => Some(Got::Card(Arc::clone(hosted), plan)),
             None => {
                 premise(NOT_READ, || {
                     format!(
@@ -90,7 +89,7 @@ pub fn level_image(handle: u64, level: u32) -> Option<CpuImage> {
         return None;
     };
     add(IMAGES_CARD, 1);
-    // SAFETY: the read-back buffer's bytes hold each footprint.
+    // SAFETY: read-back buffer holds each footprint in `plan.parts`.
     let bytes = unsafe { tight(bytes.as_ptr(), &plan.parts, plan.rows, plan.row_bytes) };
     Some(plan.image(bytes))
 }
@@ -162,6 +161,7 @@ pub(in crate::Graphics::Resources::Mips) struct Plan {
 }
 
 impl Plan {
+    #[inline]
     pub(in crate::Graphics::Resources::Mips) fn image(&self, bytes: Vec<u8>) -> CpuImage {
         CpuImage {
             bytes: bytes.into(),
@@ -174,7 +174,11 @@ impl Plan {
     }
 }
 
-pub(in crate::Graphics::Resources::Mips) fn plan(shape: &Shape, hosted: &Hosted, level: u32) -> Option<Plan> {
+pub(in crate::Graphics::Resources::Mips) fn plan(
+    shape: &Shape,
+    hosted: &Hosted,
+    level: u32,
+) -> Option<Plan> {
     let host = crate::Graphics::Host::host()?;
     let d = hosted.desc();
     let three_d = d.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D;
@@ -191,7 +195,7 @@ pub(in crate::Graphics::Resources::Mips) fn plan(shape: &Shape, hosted: &Hosted,
         let mut f = D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default();
         let mut bytes = 0u64;
         total = total.next_multiple_of(PLACEMENT);
-        // SAFETY: outputs for one subresource.
+        // SAFETY: valid outputs for one subresource.
         unsafe {
             host.device.GetCopyableFootprints(
                 d,
@@ -234,22 +238,35 @@ pub(in crate::Graphics::Resources::Mips) unsafe fn tight(
     row_bytes: u32,
 ) -> Vec<u8> {
     let (rows, row_bytes) = (rows as usize, row_bytes as usize);
-    let mut out = Vec::with_capacity(
-        parts
-            .iter()
-            .map(|(_, f)| f.Footprint.Depth as usize * rows * row_bytes)
-            .sum(),
-    );
+    let total_bytes: usize = parts
+        .iter()
+        .map(|(_, f)| f.Footprint.Depth as usize * rows * row_bytes)
+        .sum();
+    let mut out = Vec::with_capacity(total_bytes);
+    let mut dst = out.as_mut_ptr();
     for (_, f) in parts {
         let pitch = f.Footprint.RowPitch as usize;
-        for row in 0..f.Footprint.Depth as usize * rows {
-            // SAFETY: the caller's.
-            let from = unsafe {
-                std::slice::from_raw_parts(base.add(f.Offset as usize + row * pitch), row_bytes)
-            };
-            out.extend_from_slice(from);
+        let total_rows = f.Footprint.Depth as usize * rows;
+        let src_base = f.Offset as usize;
+        if pitch == row_bytes {
+            let chunk = total_rows * row_bytes;
+            // SAFETY: caller guarantees contiguous readable footprint and `out` has capacity `total_bytes`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(base.add(src_base), dst, chunk);
+                dst = dst.add(chunk);
+            }
+        } else {
+            for row in 0..total_rows {
+                // SAFETY: caller guarantees readable footprint rows and `out` has capacity `total_bytes`.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(base.add(src_base + row * pitch), dst, row_bytes);
+                    dst = dst.add(row_bytes);
+                }
+            }
         }
     }
+    // SAFETY: exactly `total_bytes` were written into `out`.
+    unsafe { out.set_len(total_bytes) };
     out
 }
 
@@ -259,25 +276,37 @@ pub(crate) fn placed_pages(chunks: &[(usize, usize)]) -> Vec<(usize, usize)> {
     if notes.is_empty() {
         return Vec::new();
     }
-    let live: Vec<bool> = with_mips(|m| {
-        notes
-            .iter()
-            .map(|&(h, ..)| record(m, h).is_ok_and(|r| r.loaded.is_some()))
-            .collect()
-    });
-    let mut ranges = Vec::with_capacity(notes.len());
-    for (&(_, at, len), live) in notes.iter().zip(live) {
+    let mut candidates = Vec::with_capacity(notes.len());
+    for &(h, at, len) in &notes {
         if !crate::Graphics::Pager::in_arena(at, len.max(1)) {
             add(OUTSIDE_ARENA, 1);
             add(OUTSIDE_BYTES, len as u64);
             continue;
         }
-        if !live || !chunks.iter().any(|&(c, n)| at >= c && at + len <= c + n) {
+        if !chunks.iter().any(|&(c, n)| at >= c && at + len <= c + n) {
             add(NOTES_UNUSED, 1);
             continue;
         }
-        ranges.push((at, at + len));
+        candidates.push((h, at, len));
     }
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+
+    let mut ranges = Vec::with_capacity(candidates.len());
+    with_mips(|m| {
+        for (h, at, len) in candidates {
+            if record(m, h).is_ok_and(|r| r.loaded.is_some()) {
+                ranges.push((at, at + len));
+            } else {
+                add(NOTES_UNUSED, 1);
+            }
+        }
+    });
+    if ranges.is_empty() {
+        return Vec::new();
+    }
+
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::with_capacity(ranges.len());
     for (a, b) in ranges {
@@ -286,15 +315,18 @@ pub(crate) fn placed_pages(chunks: &[(usize, usize)]) -> Vec<(usize, usize)> {
             _ => merged.push((a, b)),
         }
     }
-    let noted: usize = merged.iter().map(|&(a, b)| b - a).sum();
-    let pages: Vec<(usize, usize)> = merged
-        .into_iter()
-        .filter_map(|(a, b)| {
-            let (a, b) = (a.next_multiple_of(SMALL), b / SMALL * SMALL);
-            (a < b).then_some((a, b))
-        })
-        .collect();
-    let given: usize = pages.iter().map(|&(a, b)| b - a).sum();
+    let mut noted = 0usize;
+    let mut given = 0usize;
+    let mut pages = Vec::with_capacity(merged.len());
+    for (a, b) in merged {
+        noted += b - a;
+        let lo = a.next_multiple_of(SMALL);
+        let hi = b & !(SMALL - 1);
+        if lo < hi {
+            given += hi - lo;
+            pages.push((lo, hi));
+        }
+    }
     add(SHARED_BYTES, (noted - given) as u64);
     pages
 }
@@ -312,48 +344,30 @@ pub(crate) fn given_up(discarded: u64, reset: u64, refused: u64) {
     }
 }
 
+#[inline(always)]
 pub(crate) fn given_up_bytes() -> u64 {
     GIVEN_UP.load(Relaxed)
 }
 
 pub(in crate::Graphics::Resources::Mips) const UNKNOWN: usize = 0;
-
 pub(in crate::Graphics::Resources::Mips) const STALE: usize = 1;
-
 pub(in crate::Graphics::Resources::Mips) const OTHER_DESC: usize = 2;
-
 pub(in crate::Graphics::Resources::Mips) const OUTSIDE: usize = 3;
-
 pub(in crate::Graphics::Resources::Mips) const UNLANDED: usize = 4;
-
 pub(in crate::Graphics::Resources::Mips) const PLACE: usize = 5;
-
 pub(in crate::Graphics::Resources::Mips) const NO_CHANGE: usize = 6;
-
 pub(in crate::Graphics::Resources::Mips) const OTHER_KIND: usize = 7;
-
 pub(in crate::Graphics::Resources::Mips) const LAYOUT: usize = 8;
-
 pub(in crate::Graphics::Resources::Mips) const MAPPED: usize = 9;
-
 pub(in crate::Graphics::Resources::Mips) const ARENA: usize = 10;
-
 pub(in crate::Graphics::Resources::Mips) const READ_OBJECT: usize = 11;
-
 pub(in crate::Graphics::Resources::Mips) const NOT_READ: usize = 12;
-
 pub(in crate::Graphics::Resources::Mips) const NOT_GIVEN: usize = 13;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_UNNAMED: usize = 14;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_OTHER_DESC: usize = 15;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_READ: usize = 16;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_DIFFERENT: usize = 17;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_NO_BUDGET: usize = 18;
-
 pub(in crate::Graphics::Resources::Mips) const PREMISES: usize = 19;
 
 pub(in crate::Graphics::Resources::Mips) const PREMISE_NAMES: [&str; PREMISES] = [
@@ -378,115 +392,81 @@ pub(in crate::Graphics::Resources::Mips) const PREMISE_NAMES: [&str; PREMISES] =
     "no budget reported for the card's memory (nothing is kept)",
 ];
 
-pub(in crate::Graphics::Resources::Mips) static WRONG: [AtomicU64; PREMISES] = [const { AtomicU64::new(0) }; PREMISES];
+pub(in crate::Graphics::Resources::Mips) static WRONG: [AtomicU64; PREMISES] =
+    [const { AtomicU64::new(0) }; PREMISES];
 
+#[cold]
+#[inline(never)]
+fn warn_premise(kind: usize, msg: String) {
+    tracing::warn!(
+        "mip handles: a premise is wrong: {}: {} (said once; counted in the line \"mip handles: premises\")",
+        PREMISE_NAMES[kind],
+        msg
+    );
+}
+
+#[inline]
 pub(in crate::Graphics::Resources::Mips) fn premise(kind: usize, what: impl FnOnce() -> String) {
     if WRONG[kind].fetch_add(1, Relaxed) == 0 {
-        tracing::warn!(
-            "mip handles: a premise is wrong: {}: {} (said once; counted in the line \"mip handles: premises\")",
-            PREMISE_NAMES[kind],
-            what()
-        );
+        warn_premise(kind, what());
     }
 }
 
 pub(in crate::Graphics::Resources::Mips) const HANDED_WHOLE: usize = 0;
-
 pub(in crate::Graphics::Resources::Mips) const HANDED_IN_PLACE: usize = 1;
-
 pub(in crate::Graphics::Resources::Mips) const GROWN: usize = 2;
-
 pub(in crate::Graphics::Resources::Mips) const SHRUNK: usize = 3;
-
 pub(in crate::Graphics::Resources::Mips) const RELEASED: usize = 4;
-
 pub(in crate::Graphics::Resources::Mips) const READS: usize = 5;
-
 pub(in crate::Graphics::Resources::Mips) const READ_BYTES: usize = 6;
-
 pub(in crate::Graphics::Resources::Mips) const DETILED_BYTES: usize = 7;
-
 pub(in crate::Graphics::Resources::Mips) const CARD_COPIES: usize = 8;
-
 pub(in crate::Graphics::Resources::Mips) const CARD_BYTES: usize = 9;
-
 pub(in crate::Graphics::Resources::Mips) const VIEWS: usize = 10;
-
 pub(in crate::Graphics::Resources::Mips) const VIEWS_DEVICE: usize = 11;
-
 pub(in crate::Graphics::Resources::Mips) const EXCHANGED: usize = 12;
-
 pub(in crate::Graphics::Resources::Mips) const SLOTS_REMADE: usize = 13;
-
 pub(in crate::Graphics::Resources::Mips) const OBJECTS_ASKED: usize = 14;
-
 pub(in crate::Graphics::Resources::Mips) const NO_UPLOAD: usize = 15;
-
 pub(in crate::Graphics::Resources::Mips) const NOT_DETILED: usize = 16;
-
 pub(in crate::Graphics::Resources::Mips) const LOADED_HANDED: usize = 17;
-
 pub(in crate::Graphics::Resources::Mips) const LOADED_RELEASED: usize = 18;
-
 pub(in crate::Graphics::Resources::Mips) const LOADED_BYTES: usize = 19;
-
 pub(in crate::Graphics::Resources::Mips) const UNNAMED: usize = 20;
-
 pub(in crate::Graphics::Resources::Mips) const OBJECTS_MADE: usize = 21;
-
 pub(in crate::Graphics::Resources::Mips) const IMAGES_UPLOAD: usize = 22;
-
 pub(in crate::Graphics::Resources::Mips) const IMAGES_CARD: usize = 23;
-
 pub(in crate::Graphics::Resources::Mips) const WAIT_US: usize = 24;
-
 pub(in crate::Graphics::Resources::Mips) const DISCARDED_BYTES: usize = 25;
-
 pub(in crate::Graphics::Resources::Mips) const RESET_BYTES: usize = 26;
-
 pub(in crate::Graphics::Resources::Mips) const SHARED_BYTES: usize = 27;
-
 pub(in crate::Graphics::Resources::Mips) const OUTSIDE_ARENA: usize = 28;
-
 pub(in crate::Graphics::Resources::Mips) const OUTSIDE_BYTES: usize = 29;
-
 pub(in crate::Graphics::Resources::Mips) const NOTES_UNUSED: usize = 30;
-
 pub(in crate::Graphics::Resources::Mips) const FROM_SHOWN: usize = 31;
-
 pub(in crate::Graphics::Resources::Mips) const FROM_KEPT: usize = 32;
-
 pub(in crate::Graphics::Resources::Mips) const NOT_FOUND: usize = 33;
-
 pub(in crate::Graphics::Resources::Mips) const READS_SAVED: usize = 34;
-
 pub(in crate::Graphics::Resources::Mips) const READ_BYTES_SAVED: usize = 35;
-
 pub(in crate::Graphics::Resources::Mips) const KEPT_ENTERED: usize = 36;
-
 pub(in crate::Graphics::Resources::Mips) const DROPPED: usize = 37;
-
 pub(in crate::Graphics::Resources::Mips) const DROPPED_BYTES: usize = 38;
-
 pub(in crate::Graphics::Resources::Mips) const SUPERSEDED: usize = 39;
-
 pub(in crate::Graphics::Resources::Mips) const NOT_INDEXED: usize = 40;
-
 pub(in crate::Graphics::Resources::Mips) const CHECK_COMPARED: usize = 41;
-
 pub(in crate::Graphics::Resources::Mips) const CHECK_DIFFERENT: usize = 42;
-
 pub(in crate::Graphics::Resources::Mips) const CHECK_UNCOMPARED: usize = 43;
-
 pub(in crate::Graphics::Resources::Mips) const COUNTS: usize = 44;
 
-pub(in crate::Graphics::Resources::Mips) static FRAME: [AtomicU64; COUNTS] = [const { AtomicU64::new(0) }; COUNTS];
+pub(in crate::Graphics::Resources::Mips) static FRAME: [AtomicU64; COUNTS] =
+    [const { AtomicU64::new(0) }; COUNTS];
 
-#[inline]
+#[inline(always)]
 pub(in crate::Graphics::Resources::Mips) fn add(i: usize, n: u64) {
     let _ = (i, n, &FRAME);
 }
 
+#[inline(always)]
 pub(crate) fn remade(n: u64) {
     add(SLOTS_REMADE, n);
 }

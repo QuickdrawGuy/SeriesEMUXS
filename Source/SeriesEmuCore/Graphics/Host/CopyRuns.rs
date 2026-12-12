@@ -1,10 +1,12 @@
 use super::*;
 
-pub(crate) fn pc_state(state: u32) -> u32 {
+#[inline(always)]
+pub(crate) const fn pc_state(state: u32) -> u32 {
     state & 0x01ff_ffff
 }
 
-pub(crate) fn texture_state(state: u32) -> u32 {
+#[inline(always)]
+pub(crate) const fn texture_state(state: u32) -> u32 {
     const BUFFER_ONLY: u32 = 0x1 | 0x2 | 0x100 | 0x200;
     pc_state(state) & !BUFFER_ONLY
 }
@@ -18,57 +20,42 @@ pub(in crate::Graphics::Host) struct TargetViews {
 
 pub(crate) struct Host {
     pub(crate) device: ID3D12Device,
-
     pub(in crate::Graphics::Host) queues: [ID3D12CommandQueue; 2],
-
     pub(in crate::Graphics::Host) fences: [ID3D12Fence; 2],
-
     pub(in crate::Graphics::Host) submitted: Mutex<[u64; 2]>,
-
     pub(in crate::Graphics::Host) signalled: [std::sync::atomic::AtomicU64; 2],
-
     pub(in crate::Graphics::Host) waited: Mutex<[u64; 2]>,
-
     pub(in crate::Graphics::Host) ordered: [std::sync::atomic::AtomicU64; 2],
-
     pub(in crate::Graphics::Host) sends_made: std::sync::atomic::AtomicBool,
-
     pub(in crate::Graphics::Host) sends_at: std::sync::atomic::AtomicU64,
-
     pub(in crate::Graphics::Host) copy_queue: ID3D12CommandQueue,
     pub(in crate::Graphics::Host) copy_fence: ID3D12Fence,
-
     pub(in crate::Graphics::Host) copy_sent: std::sync::atomic::AtomicU64,
-
     pub(in crate::Graphics::Host) copy_waited: Mutex<[u64; 2]>,
-
     pub(in crate::Graphics::Host) tiles_fence: ID3D12Fence,
     pub(in crate::Graphics::Host) tiles_sent: std::sync::atomic::AtomicU64,
     pub(in crate::Graphics::Host) tiles_waited: std::sync::atomic::AtomicU64,
-
     pub(in crate::Graphics::Host) event: HANDLE,
-
     pub(in crate::Graphics::Host) rtv_size: u32,
-
     pub(in crate::Graphics::Host) messages: Option<ID3D12InfoQueue>,
     pub(in crate::Graphics::Host) presenter: Mutex<Option<Presenter>>,
-
     pub(in crate::Graphics::Host) adapter: Option<IDXGIAdapter3>,
 }
 
-// SAFETY: D3D12 devices, queues, fences and descriptor heaps are
-
+// SAFETY: D3D12 devices, queues, fences and descriptor heaps are free-threaded.
 unsafe impl Send for Host {}
-
 // SAFETY: as above.
 unsafe impl Sync for Host {}
 
 pub(in crate::Graphics::Host) static RETIRED: Mutex<Vec<(u64, Retired)>> = Mutex::new(Vec::new());
 
-pub(in crate::Graphics::Host) static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(in crate::Graphics::Host) static STARTED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
-pub(in crate::Graphics::Host) static FINISHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(in crate::Graphics::Host) static FINISHED: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
+#[inline(always)]
 pub(crate) fn submissions() -> (u64, u64) {
     (
         STARTED.load(Ordering::Acquire),
@@ -76,7 +63,8 @@ pub(crate) fn submissions() -> (u64, u64) {
     )
 }
 
-pub(in crate::Graphics::Host) type Small = (crate::Graphics::Allocators::Lease, ID3D12GraphicsCommandList);
+pub(in crate::Graphics::Host) type Small =
+    (crate::Graphics::Allocators::Lease, ID3D12GraphicsCommandList);
 
 pub(in crate::Graphics::Host) type SmallList = (
     u64,
@@ -95,6 +83,7 @@ pub(in crate::Graphics::Host) type CopyList = (
 
 pub(in crate::Graphics::Host) static COPY_LISTS: Mutex<Vec<CopyList>> = Mutex::new(Vec::new());
 
+#[inline]
 pub(in crate::Graphics::Host) fn keep_small(
     number: u64,
     (lease, list): Small,
@@ -107,6 +96,7 @@ pub(in crate::Graphics::Host) fn keep_small(
         .push((number, Some(lease), list, held));
 }
 
+#[inline]
 pub(in crate::Graphics::Host) fn keep_copy(number: u64, (lease, list): Small) {
     lease.closed();
     COPY_LISTS
@@ -121,22 +111,18 @@ pub(in crate::Graphics::Host) static COPIES_UNSIGNALLED: std::sync::atomic::Atom
 pub(in crate::Graphics::Host) static COPY_WAITS: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-pub(in crate::Graphics::Host) static COPY_COUNTS: [std::sync::atomic::AtomicU64; 2 * COPY_CLASSES + 2] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
+pub(in crate::Graphics::Host) static COPY_COUNTS: [std::sync::atomic::AtomicU64;
+    2 * COPY_CLASSES + 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2 * COPY_CLASSES + 2];
 
 pub(in crate::Graphics::Host) const COPY_LIST_COUNT: usize = 2 * COPY_CLASSES;
-
 pub(in crate::Graphics::Host) const COPY_SIGNAL_COUNT: usize = 2 * COPY_CLASSES + 1;
 
 #[derive(Clone, Copy)]
 #[repr(usize)]
 pub(crate) enum CopyClass {
     Heap = 0,
-
     Object = 1,
-
     Taken = 2,
-
     Pieces = 3,
 }
 
@@ -155,16 +141,19 @@ pub(crate) struct CopyUp {
 pub(in crate::Graphics::Host) struct Intervals(pub(in crate::Graphics::Host) Vec<(u64, u64)>);
 
 impl Intervals {
+    #[inline]
     pub(in crate::Graphics::Host) fn covers(&self, from: u64, to: u64) -> bool {
         let idx = self.0.partition_point(|&(a, _)| a <= from);
         idx > 0 && self.0[idx - 1].1 >= to
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn meets(&self, from: u64, to: u64) -> bool {
         let idx = self.0.partition_point(|&(a, _)| a < to);
         idx > 0 && self.0[idx - 1].1 > from
     }
 
+    #[inline]
     pub(in crate::Graphics::Host) fn add(&mut self, mut from: u64, mut to: u64) {
         let first = self.0.partition_point(|&(_, b)| b < from);
         let mut last = first;
@@ -181,6 +170,7 @@ impl Intervals {
         }
     }
 
+    #[inline(always)]
     pub(in crate::Graphics::Host) fn clear(&mut self) {
         self.0.clear();
     }
@@ -293,6 +283,9 @@ pub(in crate::Graphics) fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<us
     }
 
     let mut runs: Vec<Vec<usize>> = (0..=max_run).map(|_| Vec::new()).collect();
+    if max_run == 0 {
+        runs[0].reserve(n);
+    }
     for (i, r) in run_of.into_iter().enumerate() {
         if let Some(r) = r {
             runs[r].push(i);
@@ -303,9 +296,20 @@ pub(in crate::Graphics) fn copy_runs(copies: &[(usize, u64, u64)]) -> Vec<Vec<us
 }
 
 pub(crate) fn copy_line(frames: f64) {
-    let c: [u64; 2 * COPY_CLASSES + 2] =
-        std::array::from_fn(|i| COPY_COUNTS[i].swap(0, Ordering::Relaxed));
-    let waits = COPY_WAITS.each_ref().map(|c| c.swap(0, Ordering::Relaxed));
+    let c: [u64; 2 * COPY_CLASSES + 2] = std::array::from_fn(|i| {
+        if COPY_COUNTS[i].load(Ordering::Relaxed) != 0 {
+            COPY_COUNTS[i].swap(0, Ordering::Relaxed)
+        } else {
+            0
+        }
+    });
+    let waits = COPY_WAITS.each_ref().map(|c| {
+        if c.load(Ordering::Relaxed) != 0 {
+            c.swap(0, Ordering::Relaxed)
+        } else {
+            0
+        }
+    });
     if c.iter().all(|&v| v == 0) && waits == [0, 0] {
         return;
     }
@@ -338,12 +342,14 @@ pub(crate) fn copy_line(frames: f64) {
     );
 }
 
-pub(in crate::Graphics::Host) struct Retired(#[allow(dead_code)] pub(in crate::Graphics::Host) Box<dyn std::any::Any>);
+pub(in crate::Graphics::Host) struct Retired(
+    #[allow(dead_code)] pub(in crate::Graphics::Host) Box<dyn std::any::Any>,
+);
 
-// SAFETY: what is retired is D3D12 objects (free-threaded) and the
-
+// SAFETY: retired payloads are free-threaded D3D12 objects or owned allocations.
 unsafe impl Send for Retired {}
 
+#[inline]
 pub(crate) fn now_ms() -> u64 {
     static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
     EPOCH
@@ -352,12 +358,18 @@ pub(crate) fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-pub(in crate::Graphics::Host) static COARSE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+pub(in crate::Graphics::Host) static COARSE_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
 
+#[inline]
 pub(crate) fn tick() {
-    COARSE_MS.fetch_max(now_ms(), Ordering::Relaxed);
+    let ms = now_ms();
+    if ms > COARSE_MS.load(Ordering::Relaxed) {
+        COARSE_MS.fetch_max(ms, Ordering::Relaxed);
+    }
 }
 
+#[inline]
 pub(crate) fn moment() -> u64 {
     let ms = match COARSE_MS.load(Ordering::Relaxed) {
         0 => now_ms(),
@@ -366,11 +378,13 @@ pub(crate) fn moment() -> u64 {
     (crate::Graphics::Frame::current() << 32) | ((ms / 100) & 0xffff_ffff)
 }
 
+#[inline(always)]
 pub(crate) fn fresh_id() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
+#[inline(always)]
 pub(crate) fn note_used(used: &std::sync::atomic::AtomicU64) {
     let now = moment();
     if used.load(Ordering::Relaxed) != now {
@@ -378,6 +392,7 @@ pub(crate) fn note_used(used: &std::sync::atomic::AtomicU64) {
     }
 }
 
+#[inline]
 pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
     let now = super::moment();
     let tenths = (now & 0xffff_ffff).saturating_sub(moment & 0xffff_ffff);
@@ -386,15 +401,16 @@ pub(crate) fn long_ago(moment: u64, ms: u64, frames: u64) -> bool {
 
 pub(crate) fn available_physical_ram() -> Option<u64> {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
-    // SAFETY: plain data the call fills in.
+    // SAFETY: plain POD structure zero-initialized with `dwLength` set.
     let mut m: MEMORYSTATUSEX = unsafe { std::mem::zeroed() };
     m.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
-    // SAFETY: a sized structure.
+    // SAFETY: valid sized pointer.
     let ok = unsafe { GlobalMemoryStatusEx(&mut m) } != 0;
     ok.then_some(m.ullAvailPhys)
 }
 
-pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
+#[inline(always)]
+pub(crate) const fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     const GIB: u64 = 1024 * 1024 * 1024;
     const NORMAL_MS: u64 = 3_000;
     const MODERATE_MS: u64 = 1_500;
@@ -411,11 +427,11 @@ pub(crate) fn ram_idle_ms(avail_phys: Option<u64>) -> u64 {
     }
 }
 
+#[inline]
 pub(crate) fn references(object: &impl Interface) -> u32 {
     type Method = unsafe extern "system" fn(*mut std::ffi::c_void) -> u32;
     let raw = object.as_raw();
-    // SAFETY: a live COM object, whose first three methods are those of
-
+    // SAFETY: live COM object whose vtable begins with `IUnknown` methods.
     unsafe {
         let methods = *raw.cast::<*const [Method; 3]>();
         ((*methods)[1])(raw);
@@ -423,6 +439,7 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
     }
 }
 
+#[inline]
 pub(in crate::Graphics::Host) fn sweep_outside_lock() {
     static SWEEPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     struct Sweeping;
@@ -431,7 +448,7 @@ pub(in crate::Graphics::Host) fn sweep_outside_lock() {
             SWEEPING.store(false, Ordering::Release);
         }
     }
-    if SWEEPING.swap(true, Ordering::Acquire) {
+    if SWEEPING.load(Ordering::Relaxed) || SWEEPING.swap(true, Ordering::Acquire) {
         return;
     }
     let _sweeping = Sweeping;
@@ -459,7 +476,7 @@ pub(in crate::Graphics::Host) fn sweep() {
 }
 
 pub(in crate::Graphics::Host) fn trim_cold_working_set(now_ms: u64) {
-    const LOW_AVAIL: u64 = 4_608 << 20; // 4.5 GiB
+    const LOW_AVAIL: u64 = 4_608 << 20;
     const INTERVAL_MS: u64 = 20_000;
     static LAST_TRIM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let prev = LAST_TRIM.load(Ordering::Relaxed);
@@ -480,32 +497,34 @@ pub(in crate::Graphics::Host) fn trim_cold_working_set(now_ms: u64) {
         .spawn(|| {
             use windows_sys::Win32::System::Memory::SetProcessWorkingSetSizeEx;
             use windows_sys::Win32::System::Threading::GetCurrentProcess;
-            // SAFETY: passing (usize::MAX, usize::MAX, 0) asks Windows to move cold unreferenced
-            // pages out of the process working set without dropping hot active pages.
+            // SAFETY: `(usize::MAX, usize::MAX, 0)` trims cold unreferenced pages only.
             unsafe {
                 let _ = SetProcessWorkingSetSizeEx(GetCurrentProcess(), usize::MAX, usize::MAX, 0);
             }
         });
 }
 
+#[inline(always)]
 pub(crate) fn finished() -> u64 {
     FINISHED.load(Ordering::Acquire)
 }
 
+#[inline(always)]
 pub(crate) fn started() -> u64 {
     STARTED.load(Ordering::Acquire)
 }
 
-pub(in crate::Graphics::Host) fn notes_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| None::<std::ffi::OsString>.is_some_and(|v| v == "1"))
+#[inline(always)]
+pub(in crate::Graphics::Host) const fn notes_on() -> bool {
+    false
 }
 
+#[inline]
 pub(crate) fn note_buffer(what: &'static str, buffer: &ID3D12Resource, size: u64) {
-    if size < (1 << 20) || !notes_on() {
+    if !notes_on() || size < (1 << 20) {
         return;
     }
-    // SAFETY: a plain query of a buffer.
+    // SAFETY: plain query of a live buffer.
     let at = unsafe { buffer.GetGPUVirtualAddress() };
     tracing::debug!(
         what,
@@ -516,12 +535,13 @@ pub(crate) fn note_buffer(what: &'static str, buffer: &ID3D12Resource, size: u64
     Gone::attach(buffer, what, format!("size={size} at={at:#x}"));
 }
 
+#[inline]
 pub(crate) fn note_texture(what: &'static str, texture: &ID3D12Resource) {
     if !notes_on() {
         return;
     }
     let Some(host) = host() else { return };
-    // SAFETY: plain queries of a live texture and the device.
+    // SAFETY: plain queries on live texture and device.
     let (desc, size) = unsafe {
         let desc = texture.GetDesc();
         (
@@ -548,5 +568,4 @@ pub(in crate::Graphics::Host) struct Gone {
     pub(in crate::Graphics::Host) refs: AtomicU32,
     pub(in crate::Graphics::Host) what: &'static str,
     pub(in crate::Graphics::Host) shape: String,
-
 }
