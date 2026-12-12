@@ -2,8 +2,8 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf, process::Command};
 
 const RELEASE_URL: &str =
-    "https://github.com/ultimateskidder69420/SeriesEmu/releases/download/v1.0/release.zip";
-const RELEASE_SHA256: &str = "7b4de7e3c935750ae04bc784e5ca055dbe6cb88b000393c63fe6aad9d5d399fd";
+    "https://github.com/ultimateskidder69420/SeriesEmu/releases/download/v1.3/release.zip";
+const RELEASE_SHA256: &str = "788e5ee77062a811d1a58047c850f82bc5560a148a10ca224d30f61d802ce945";
 
 fn main() {
     let root = dunce::canonicalize(
@@ -88,7 +88,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         path
     } else {
-        let path = target.join("SeriesEmu-v1.0-release.zip");
+        let path = target.join("SeriesEmu-v1.3-release.zip");
         if !path.is_file() {
             let temp = path.with_extension("zip.download");
             let mut response = ureq::get(RELEASE_URL)
