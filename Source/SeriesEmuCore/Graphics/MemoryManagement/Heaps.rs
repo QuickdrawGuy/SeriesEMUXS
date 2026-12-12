@@ -218,7 +218,12 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
     // A card heap is made without clearing it first (the console does not clear its memory
     // either), which makes the driver call much shorter. A driver that refuses the flag is asked again without it.
     let mut made = Err(windows::core::Error::empty());
-    if kind == Kind::Card && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed) {
+    // Only on NVIDIA: AMD drivers removed the device when the title read such a heap before
+    // writing it (leftover bytes as indices or counts), where NVIDIA's reads stay in bounds.
+    if kind == Kind::Card
+        && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed)
+        && crate::Graphics::Device::is_discrete_nvidia()
+    {
         let fast = D3D12_HEAP_DESC {
             Flags: desc.Flags | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
             ..desc
