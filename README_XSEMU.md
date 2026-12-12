@@ -1,12 +1,14 @@
 # SeriesEMUXS
 
-XSEmu packaging for [SeriesEmu](https://github.com/ultimateskidder69420/SeriesEmu), pinned to upstream commit `5a7cc318cc1f4cda64233879bb464dda39a984e4` (v1.0).
+XSEmu packaging for [SeriesEmu](https://github.com/ultimateskidder69420/SeriesEmu/releases/tag/v1.3), pinned to upstream commit `6523fe91d46a9cd4056660c867733c525085f21e` (v1.3).
+
+This includes the upstream stuttering fixes, graphics-memory changes and NVIDIA Reflex launcher option through v1.3. Upstream still reports Cargo version `1.0.0`; the pinned source commit identifies this release.
 
 ## Install in XSEmu
 
 Add this repository's public GitHub URL in **Runners → Add custom runner**, check the repository, and build/install it. Select SeriesEMUXS for your game and launch it. SeriesEmu's original graphical launcher opens with the selected `game_scarlett_master.exe`; use its original settings and press Play there.
 
-The initial build also downloads the original v1.0 release's companion bundle, checking its SHA-256 before embedding it. XSEmu only installs `victory.exe`, so the adapter places the source-built `SeriesEmu.exe` and missing companion files beside it at first launch. It does not execute the release archive's prebuilt executable. The original D3D12, NVIDIA, AMD, overlay config and shipped notice files are included. Existing companion files are preserved, including manually installed SDK versions.
+The initial build also downloads the original v1.3 release's companion bundle, checking its SHA-256 before embedding it. XSEmu only installs `victory.exe`, so the adapter places the source-built `SeriesEmu.exe` and missing companion files beside it at first launch. It does not execute the release archive's prebuilt executable. The original D3D12, NVIDIA, AMD, overlay config and shipped notice files are included. Existing companion files are preserved, including manually installed SDK versions. Every companion file in v1.3 is byte-identical to v1.0, so this preservation also works when updating an existing installation.
 
 Keep `victory.exe` in the runner's writable installation folder. Moving it alone makes the adapter restore missing companion files on its next start. The original GUI can also be opened directly from the installed `SeriesEmu.exe`.
 
@@ -44,4 +46,4 @@ Run `python scripts/verify-preservation.py`, `cargo test --locked -p victory --l
 
 One existing upstream XMA continuation-packet fixture fails in the unchanged source (`the_frame_after_continuation_packets_starts_in_the_next_packet_with_frames`, expected 49184, received 32864). The baseline checker reports that failure explicitly and rejects any additional codec failures. The integration preserves the original codec implementation rather than changing audio behavior.
 
-Pinned companion bundle: upstream `v1.0/release.zip`, SHA-256 `7b4de7e3c935750ae04bc784e5ca055dbe6cb88b000393c63fe6aad9d5d399fd`. The archive is downloaded during the build, not committed to this repository. A changed archive is rejected until explicitly reviewed and repinned.
+Pinned companion bundle: upstream `v1.3/release.zip`, SHA-256 `788e5ee77062a811d1a58047c850f82bc5560a148a10ca224d30f61d802ce945`. The archive is downloaded during the build, not committed to this repository. A changed archive is rejected until explicitly reviewed and repinned.
