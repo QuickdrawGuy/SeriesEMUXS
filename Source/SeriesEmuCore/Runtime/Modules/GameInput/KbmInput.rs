@@ -27,6 +27,9 @@ pub(crate) fn clear_motion() {
 
 #[derive(Default)]
 struct Motion {
+    /// The mouse's speed through the first stage of the look filter (counts a second).
+    eased: [f32; 2],
+    /// The speed through both stages: what the stick follows.
     velocity: [f32; 2],
     last: Option<Instant>,
     drag_left: [f32; 2],
@@ -87,8 +90,8 @@ pub(crate) fn current_controls() -> Controls {
         }
     }
     let mut out = cache.controls.clone();
-    let sens = env_mouse_sens();
-    out.sensitivity *= sens * sens.sqrt();
+    // The launcher's slider scales the stick's speed as it reads: 2 turns twice as fast as 1.
+    out.sensitivity *= env_mouse_sens();
     out
 }
 
@@ -110,14 +113,28 @@ pub(crate) fn fox_capture() -> bool {
     current_controls().mouse
 }
 
-fn mouse_smooth_seconds(moving: bool, fast: bool) -> f32 {
-    if !fast {
-        0.010
-    } else if moving {
-        0.006
-    } else {
-        0.009
+/// Time constant of each of the look filter's two stages. Two stages in a row give the
+/// stick a controller's travel: it eases in when the hand starts and glides out when it
+/// stops, instead of jumping with each report the mouse sends.
+const LOOK_STAGE_SECONDS: f32 = 0.016;
+
+/// Below this the filtered speed (counts a second) counts as still.
+const LOOK_STILL: f32 = 1.0;
+
+/// One step of the look filter: the counts the mouse sent over `dt` seconds go through
+/// two first-order stages; returns the speed the stick follows.
+fn look_filter(m: &mut Motion, counts: [i32; 2], dt: f32) -> [f32; 2] {
+    let weight = 1.0 - (-dt / LOOK_STAGE_SECONDS).exp();
+    for axis in 0..2 {
+        let raw = counts[axis] as f32 / dt;
+        m.eased[axis] += (raw - m.eased[axis]) * weight;
+        m.velocity[axis] += (m.eased[axis] - m.velocity[axis]) * weight;
     }
+    if counts == [0, 0] && m.velocity[0].hypot(m.velocity[1]) < LOOK_STILL {
+        m.eased = [0.0; 2];
+        m.velocity = [0.0; 2];
+    }
+    m.velocity
 }
 
 fn fox_pad(c: &Controls, held: impl Fn(u8) -> bool, stick: (f32, f32)) -> PadState {
@@ -208,7 +225,6 @@ pub(super) fn sample(keys: &[KeyState]) -> PadState {
         .replace(now)
         .map_or(0.008, |t| now.duration_since(t).as_secs_f32())
         .clamp(0.001, 0.1);
-    let fast = super::fast_input();
 
     const STICK_DRAG_RANGE: f32 = 220.0;
     let alt_held = keys
@@ -237,15 +253,14 @@ pub(super) fn sample(keys: &[KeyState]) -> PadState {
     }
 
     let stick = if drag_r {
+        m.eased = [0.0; 2];
         m.velocity = [0.0; 2];
         (m.drag_right[0], m.drag_right[1])
     } else if !drag_l && locked && c.mouse && !on_map && !crate::Runtime::MouseHook::camera_live() {
-        for (v, d) in m.velocity.iter_mut().zip([dx, dy]) {
-            let seconds = mouse_smooth_seconds(d != 0, fast);
-            *v += (d as f32 / dt - *v) * (dt / seconds.max(f32::EPSILON)).min(1.0);
-        }
-        fox::mouse_stick(m.velocity[0], m.velocity[1], &c)
+        let [vx, vy] = look_filter(&mut m, [dx, dy], dt);
+        fox::mouse_stick(vx, vy, &c)
     } else {
+        m.eased = [0.0; 2];
         m.velocity = [0.0; 2];
         (0.0, 0.0)
     };
@@ -377,10 +392,20 @@ mod Tests {
     }
 
     #[test]
-    fn mouse_smooth_defaults_and_fast_mode() {
-        assert_eq!(mouse_smooth_seconds(true, false), 0.025);
-        assert_eq!(mouse_smooth_seconds(false, false), 0.025);
-        assert_eq!(mouse_smooth_seconds(true, true), 0.008);
-        assert_eq!(mouse_smooth_seconds(false, true), 0.012);
+    fn look_filter_eases_in_and_glides_to_a_stop() {
+        let mut m = Motion::default();
+        let first = look_filter(&mut m, [40, 0], 0.008)[0];
+        let mut last = first;
+        for _ in 0..20 {
+            last = look_filter(&mut m, [40, 0], 0.008)[0];
+        }
+        assert!(first > 0.0 && first < last, "eases in: {first} then {last}");
+        assert!((last - 5000.0).abs() < 500.0, "settles near 5000 counts/s: {last}");
+        let stopping = look_filter(&mut m, [0, 0], 0.008)[0];
+        assert!(stopping > 0.0 && stopping < last, "glides out: {stopping}");
+        for _ in 0..200 {
+            look_filter(&mut m, [0, 0], 0.008);
+        }
+        assert_eq!(m.velocity, [0.0; 2]);
     }
 }

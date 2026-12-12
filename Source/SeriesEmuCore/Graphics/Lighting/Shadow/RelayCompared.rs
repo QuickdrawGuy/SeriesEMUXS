@@ -1,7 +1,8 @@
 use super::*;
 
 impl Shadow {
-pub(crate) fn relay_compared(&self, address: usize, len: usize) {
+    #[inline]
+    pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         let (from, to) = self.inside(address, len);
         self.compared(from, to);
     }
@@ -33,14 +34,12 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         }
         now.clear();
         now.reserve(n);
-        // SAFETY: inside the copy's mapping (checked above), read into
-
+        // SAFETY: `at + n <= self.len` verified above; `now` has capacity `>= n`.
         unsafe {
             std::ptr::copy_nonoverlapping(self.data.add(at), now.as_mut_ptr(), n);
             now.set_len(n);
         }
-        // SAFETY: the snapshot's allocation holds the copy's length
-
+        // SAFETY: snapshot covers `self.len`.
         let held = unsafe { std::slice::from_raw_parts_mut(before.as_mut_ptr().add(at), n) };
         let Some(first) = first_difference(now, held) else {
             return 0;
@@ -74,15 +73,18 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .done(ranges);
-        let free: std::collections::HashSet<(usize, usize)> = free.into_iter().collect();
-        pending.retain(|r| !free.contains(r));
+        if free.len() <= 8 {
+            pending.retain(|r| !free.contains(r));
+        } else {
+            let free: std::collections::HashSet<(usize, usize)> = free.into_iter().collect();
+            pending.retain(|r| !free.contains(r));
+        }
         if !pending.is_empty() || self.card.is_some() {
             return;
         }
         let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(bytes) = before.take() {
             drop(before);
-
             {
                 let (lo, hi) = (
                     bytes.as_ptr() as usize,
@@ -107,7 +109,7 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         }
     }
 
-
+    #[inline]
     pub(crate) fn writes_pending(&self) -> bool {
         !self
             .pending
@@ -161,7 +163,6 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
     ) -> bool {
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let (from, to) = (address.max(start), (address + len).min(end));
-
         if from >= to || self.owned {
             return false;
         }
@@ -210,15 +211,13 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
                 let title = &mut title[..n];
 
                 let mut before = self.before.lock().unwrap_or_else(|e| e.into_inner());
-
                 if !crate::Graphics::Host::read_into(lo as *const u8, title) {
                     continue;
                 }
                 MERGED[0].fetch_add(1, Ordering::Relaxed);
                 let at = lo - start;
                 if self.card.is_some() {
-                    // SAFETY: inside the mapping of the copy's CPU side,
-
+                    // SAFETY: inside CPU-side mapping of card copy.
                     let held = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), n) };
                     let runs = changed_runs(title, held);
                     if runs.len() > *runs_left {
@@ -226,34 +225,43 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
                         return true;
                     }
                     *runs_left -= runs.len();
+                    let mut merged_bytes = 0u64;
+                    let merged_runs = runs.len() as u64;
                     for (r, m) in runs {
                         held[r..r + m].copy_from_slice(&title[r..r + m]);
                         self.card_changed(at + r, at + r + m);
-                        MERGED[1].fetch_add(1, Ordering::Relaxed);
-                        MERGED[2].fetch_add(m as u64, Ordering::Relaxed);
+                        merged_bytes += m as u64;
+                    }
+                    if merged_runs != 0 {
+                        MERGED[1].fetch_add(merged_runs, Ordering::Relaxed);
+                        MERGED[2].fetch_add(merged_bytes, Ordering::Relaxed);
                     }
                 } else {
                     let Some(snapshot) = before.as_mut() else {
                         MERGE_SETTLES[2].fetch_add(1, Ordering::Relaxed);
                         return true;
                     };
-                    // SAFETY: the snapshot's allocation holds the copy's
-
+                    // SAFETY: snapshot covers `self.len`.
                     let held =
                         unsafe { std::slice::from_raw_parts_mut(snapshot.as_mut_ptr().add(at), n) };
-                    for (r, m) in changed_runs(title, held) {
-                        // SAFETY: inside the copy's mapping. The card may be
-
+                    let runs = changed_runs(title, held);
+                    let mut merged_bytes = 0u64;
+                    let merged_runs = runs.len() as u64;
+                    for (r, m) in runs {
+                        // SAFETY: within mapped copy.
                         unsafe {
                             std::ptr::copy_nonoverlapping(
                                 title.as_ptr().add(r),
                                 self.data.add(at + r),
                                 m,
-                            )
-                        };
+                            );
+                        }
                         held[r..r + m].copy_from_slice(&title[r..r + m]);
-                        MERGED[1].fetch_add(1, Ordering::Relaxed);
-                        MERGED[2].fetch_add(m as u64, Ordering::Relaxed);
+                        merged_bytes += m as u64;
+                    }
+                    if merged_runs != 0 {
+                        MERGED[1].fetch_add(merged_runs, Ordering::Relaxed);
+                        MERGED[2].fetch_add(merged_bytes, Ordering::Relaxed);
                     }
                 }
                 drop(before);
@@ -271,7 +279,6 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
 
     pub(crate) fn update(&self, address: usize, len: usize) -> usize {
         let _zone = crate::Profiling::zone_fine!("mirror: bring a range up to date");
-
         if self.owned {
             return 0;
         }
@@ -289,8 +296,6 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             .filter(|&(a, e)| a < to && e > from)
             .collect();
 
-
-
         if crate::Graphics::Finals::touches(from, to) {
             if let Some(bytes) = self.update_final(&outside(from, to, busy.clone())) {
                 return bytes;
@@ -298,31 +303,31 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         }
         if !busy.is_empty() {
             busy.sort_unstable();
-            let mut gaps = Vec::new();
             let mut at = from;
+            let mut bytes = 0usize;
             for (a, e) in busy {
                 if a > at {
-                    gaps.push((at, a));
+                    bytes += self.update_free(at, a);
                 }
                 at = at.max(e);
             }
             if at < to {
-                gaps.push((at, to));
+                bytes += self.update_free(at, to);
             }
-            return gaps.into_iter().map(|(a, e)| self.update_free(a, e)).sum();
+            return bytes;
         }
         self.update_free(from, to)
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn update_final(&self, gaps: &[(usize, usize)]) -> Option<usize> {
+    pub(in crate::Graphics::Lighting::Shadow) fn update_final(
+        &self,
+        gaps: &[(usize, usize)],
+    ) -> Option<usize> {
         let mut any = false;
         let mut bytes = 0;
-
-        let mut pieces: Vec<(usize, usize, (usize, usize))> = Vec::new();
+        let mut pieces: Vec<(usize, usize, (usize, usize))> = Vec::with_capacity(gaps.len());
         for &(from, to) in gaps {
-            let once = |a: usize, b: usize| {
-                self.copy(a, b)
-            };
+            let once = |a: usize, b: usize| self.copy(a, b);
             match crate::Graphics::Finals::refresh(
                 &self.held,
                 from,
@@ -344,8 +349,12 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         Some(bytes + self.update_pieces(&pieces))
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn update_pieces(&self, pieces: &[(usize, usize, (usize, usize))]) -> usize {
+    pub(in crate::Graphics::Lighting::Shadow) fn update_pieces(
+        &self,
+        pieces: &[(usize, usize, (usize, usize))],
+    ) -> usize {
         let mut bytes = 0;
+        let mut group: Vec<(usize, usize)> = Vec::new();
         let mut i = 0;
         while i < pieces.len() {
             let span = pieces[i].2;
@@ -356,23 +365,21 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             {
                 k += 1;
             }
-            let group: Vec<(usize, usize)> = pieces[i..k].iter().map(|&(a, b, _)| (a, b)).collect();
+            group.clear();
+            group.extend(pieces[i..k].iter().map(|&(a, b, _)| (a, b)));
             i = k;
             let (first, last) = (group[0].0, group[group.len() - 1].1);
             if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
                 if let Some((now, written)) = crate::Graphics::Watch::writes(first, last) {
                     self.watched.store(1, Ordering::Relaxed);
-                    let copied = self.copy_stale_pieces(&group, span, now, &written);
-                    bytes += copied;
+                    bytes += self.copy_stale_pieces(&group, span, now, &written);
                     continue;
                 }
                 self.watched.store(NOT_WATCHED, Ordering::Relaxed);
             }
-
-            bytes += group
-                .iter()
-                .map(|&(a, b)| self.update_free(a, b))
-                .sum::<usize>();
+            for &(a, b) in &group {
+                bytes += self.update_free(a, b);
+            }
         }
         bytes
     }
@@ -391,7 +398,7 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let mut writes = written.iter().skip_while(|&&(p, _)| p < first).peekable();
 
-        let mut stale: Vec<Option<bool>> = Vec::with_capacity(last + 1 - first);
+        let mut stale: Vec<bool> = Vec::with_capacity(last + 1 - first);
         for page in first..=last {
             let write = match writes.peek() {
                 Some(&&(p, w)) if p == page => {
@@ -402,12 +409,12 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             };
             let at = &mut copied[page - base];
             if *at == 0 || write > *at {
-                stale.push(Some(*at == 0));
+                stale.push(true);
                 if (page * PAGE).max(start) >= span.0 && ((page + 1) * PAGE).min(end) <= span.1 {
                     *at = now;
                 }
             } else {
-                stale.push(None);
+                stale.push(false);
             }
         }
         let mut bytes = 0;
@@ -415,7 +422,7 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             let mut run: Option<usize> = None;
             let (lo, hi) = (a / PAGE, (b - 1) / PAGE);
             for page in lo..=hi + 1 {
-                let is_stale = page <= hi && stale[page - first].is_some();
+                let is_stale = page <= hi && stale[page - first];
                 if is_stale {
                     run.get_or_insert(page);
                 } else if let Some(r) = run.take() {
@@ -426,12 +433,12 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         bytes
     }
 
+    #[inline]
     pub(in crate::Graphics::Lighting::Shadow) fn update_free(&self, from: usize, to: usize) -> usize {
         if self.watched.load(Ordering::Relaxed) != NOT_WATCHED {
             if let Some((now, written)) = crate::Graphics::Watch::writes(from, to) {
                 self.watched.store(1, Ordering::Relaxed);
-                let copied = self.copy_stale(from, to, now, &written);
-                return copied;
+                return self.copy_stale(from, to, now, &written);
             }
             self.watched.store(NOT_WATCHED, Ordering::Relaxed);
         }
@@ -439,8 +446,15 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         to - from
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn copy_stale(&self, from: usize, to: usize, now: u64, written: &[(usize, u64)]) -> usize {
+    pub(in crate::Graphics::Lighting::Shadow) fn copy_stale(
+        &self,
+        from: usize,
+        to: usize,
+        now: u64,
+        written: &[(usize, u64)],
+    ) -> usize {
         let base = self.start as usize / PAGE;
+        let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let mut copied = self.copied.lock().unwrap_or_else(|e| e.into_inner());
         let mut writes = written.iter().peekable();
         let (mut bytes, mut run) = (0, None);
@@ -455,8 +469,6 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
             };
             let at = &mut copied[page - base];
             if *at == 0 || write > *at {
-
-                let (start, end) = (self.start as usize, (self.start + self.len) as usize);
                 if (page * PAGE).max(start) >= from && ((page + 1) * PAGE).min(end) <= to {
                     *at = now;
                 }
@@ -465,18 +477,23 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
                 bytes += self.copy((first * PAGE).max(from), (page * PAGE).min(to));
             }
         }
-
         if let Some(first) = run {
             bytes += self.copy((first * PAGE).max(from), ((last + 1) * PAGE).min(to));
         }
         bytes
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn copy_piece(&self, start: usize, from: usize, to: usize) -> usize {
+    #[inline]
+    pub(in crate::Graphics::Lighting::Shadow) fn copy_piece(
+        &self,
+        start: usize,
+        from: usize,
+        to: usize,
+    ) -> usize {
         if from >= to {
             return 0;
         }
-        // SAFETY: inside the mapping (`from` and `to` are within the buffer).
+        // SAFETY: `from..to` lies inside the mapped buffer.
         let at = unsafe { self.data.add(from - start) };
         crate::Graphics::Host::copy_mapped(at, from as *const u8, to - from, false);
         self.card_changed(from - start, to - start);
@@ -489,7 +506,10 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         if from >= to {
             return 0;
         }
-        if !self.owned && self.skip_taken && crate::Graphics::Regions::touches_taken(from, to - from) {
+        if !self.owned
+            && self.skip_taken
+            && crate::Graphics::Regions::touches_taken(from, to - from)
+        {
             let taken = crate::Graphics::Regions::taken_in(from, to);
             let mut copied = 0;
             let mut cursor = from;
@@ -548,6 +568,4 @@ pub(crate) fn relay_compared(&self, address: usize, len: usize) {
         let free_bytes: usize = free.iter().map(|r| r.1 - r.0).sum();
         (ranges.len(), copied, asked - free_bytes)
     }
-
-    
 }

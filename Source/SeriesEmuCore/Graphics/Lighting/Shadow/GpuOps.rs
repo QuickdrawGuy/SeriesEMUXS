@@ -1,22 +1,27 @@
 use super::*;
 
 impl Shadow {
+    #[inline(always)]
     pub(crate) fn gpu(&self, address: u64) -> u64 {
         self.gpu + (address - self.start)
     }
 
+    #[inline(always)]
     pub(crate) fn span(&self) -> (u64, u64) {
         (self.start, self.len)
     }
 
+    #[inline(always)]
     pub(crate) fn offset_in(&self, address: u64) -> Option<u64> {
         address.checked_sub(self.start).filter(|&at| at < self.len)
     }
 
+    #[inline(always)]
     pub(crate) fn left(&self, address: u64) -> u64 {
         (self.start + self.len).saturating_sub(address)
     }
 
+    #[inline(always)]
     pub(crate) fn room(&self, address: u64) -> u64 {
         let width = if self.owned {
             self.len.next_multiple_of(1 << 16)
@@ -26,20 +31,24 @@ impl Shadow {
         (self.start + width).saturating_sub(address)
     }
 
+    #[inline(always)]
     pub(crate) fn unwatched(&self) -> bool {
         self.watched.load(Ordering::Relaxed) == NOT_WATCHED
     }
 
+    #[inline(always)]
     pub(crate) fn id(&self) -> u64 {
         self.id
     }
 
+    #[inline(always)]
     pub(crate) fn used_again(&self) {
         if self.window {
             crate::Graphics::Host::note_used(&self.used);
         }
     }
 
+    #[inline]
     pub(crate) fn used_by(
         self: &Arc<Self>,
         list: &HostList,
@@ -50,17 +59,18 @@ impl Shadow {
         self.used_again();
         if let Some(object) = &self.uploaded
             && object.lock_open()
-            && list.note_open_use(object)
         {
+            let _ = list.note_open_use(object);
         }
         let _ = (address, len, ask);
     }
 
-
+    #[inline(always)]
     pub(crate) fn offset(&self, address: u64) -> u64 {
         address - self.start
     }
 
+    #[inline]
     pub(crate) fn refresh(
         self: &Arc<Self>,
         list: &HostList,
@@ -69,7 +79,6 @@ impl Shadow {
         ask: crate::Graphics::AskWhy::Ask,
     ) {
         let _zone = crate::Profiling::zone_fine!("mirror: refresh asked");
-
         if self.owned {
             self.owned_use(list, address, len, ask);
             return;
@@ -78,11 +87,12 @@ impl Shadow {
         list.defer_refresh(self, address as usize, len as usize, ask);
     }
 
-
+    #[inline(always)]
     pub(crate) fn only_held(&self) -> bool {
         self.owned
     }
 
+    #[inline]
     pub(crate) fn owned_use(
         self: &Arc<Self>,
         list: &HostList,
@@ -90,23 +100,18 @@ impl Shadow {
         asked: u64,
         ask: crate::Graphics::AskWhy::Ask,
     ) -> bool {
-        let len = asked.min(self.start + self.len - address);
         let first = list.hold_copy(self);
-
         if let Some(object) = &self.uploaded {
-            if object.lock_open() && list.note_open_use(object) {
+            if object.lock_open() {
+                let _ = list.note_open_use(object);
             }
-            let _ = (address, len, asked, ask);
+            let _ = (address, asked, ask);
             return first;
         }
-
-        if self.fed {
-            return first;
-        }
-        let _ = (address, len);
         first
     }
 
+    #[inline]
     pub(crate) fn refresh_exact(
         self: &Arc<Self>,
         list: &HostList,
@@ -123,6 +128,7 @@ impl Shadow {
         list.defer_exact(self, address as usize, len as usize, ask);
     }
 
+    #[inline(always)]
     pub(crate) fn host_shape(
         &self,
     ) -> (
@@ -130,13 +136,19 @@ impl Shadow {
         windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_FLAGS,
     ) {
         *self.host_shape.get_or_init(|| {
-            // SAFETY: a live buffer.
+            // SAFETY: live D3D12 buffer.
             let d = unsafe { self.buffer.GetDesc() };
             (d.Width, d.Flags)
         })
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn new(buffer: ID3D12Resource, data: *mut u8, gpu: u64, start: u64, len: u64) -> Shadow {
+    pub(in crate::Graphics::Lighting::Shadow) fn new(
+        buffer: ID3D12Resource,
+        data: *mut u8,
+        gpu: u64,
+        start: u64,
+        len: u64,
+    ) -> Shadow {
         let pages = (start + len).div_ceil(PAGE as u64) - start / PAGE as u64;
         LIVE[0].fetch_add(1, Ordering::Relaxed);
         LIVE[1].fetch_add(len, Ordering::Relaxed);
@@ -178,7 +190,7 @@ impl Shadow {
     }
 
     pub(crate) fn pieces(buffer: ID3D12Resource, start: u64, len: u64) -> Shadow {
-        // SAFETY: a live buffer.
+        // SAFETY: live D3D12 buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, 0);
         LIVE[0].fetch_sub(1, Ordering::Relaxed);
@@ -189,11 +201,16 @@ impl Shadow {
         shadow
     }
 
+    #[inline(always)]
     pub(crate) fn pieces_buffer(&self) -> bool {
         self.pieces
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn owned_copy(start: u64, len: u64, window: bool) -> Option<Shadow> {
+    pub(in crate::Graphics::Lighting::Shadow) fn owned_copy(
+        start: u64,
+        len: u64,
+        window: bool,
+    ) -> Option<Shadow> {
         let size = len.next_multiple_of(1 << 16);
         let pooled = if window {
             None
@@ -235,7 +252,7 @@ impl Shadow {
         crate::Graphics::Host::name(&buffer, || {
             format!("title memory {start:#x}+{len:#x}, the GPU's")
         });
-        // SAFETY: a live buffer.
+        // SAFETY: live D3D12 buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
         shadow.slab = slab;
@@ -251,7 +268,8 @@ impl Shadow {
         if shadow.taken {
             TAKEN_LIVE[0].fetch_add(1, Ordering::Relaxed);
             TAKEN_LIVE[1].fetch_add(size, Ordering::Relaxed);
-            shadow.readback = crate::Graphics::CopyBack::Readbacks::of(start as usize, len as usize);
+            shadow.readback =
+                crate::Graphics::CopyBack::Readbacks::of(start as usize, len as usize);
         }
         tracing::trace!(
             start = format_args!("{start:#x}"),
@@ -262,6 +280,7 @@ impl Shadow {
         Some(shadow)
     }
 
+    #[inline(always)]
     pub(crate) fn owned(&self) -> bool {
         self.owned && self.uploaded.is_none() && !self.fed
     }
@@ -273,7 +292,7 @@ impl Shadow {
         crate::Graphics::Host::name(&buffer, || {
             format!("app graphics heap {start:#x}+{len:#x}, fed in the card's memory")
         });
-        // SAFETY: a live buffer.
+        // SAFETY: live D3D12 buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
@@ -287,6 +306,7 @@ impl Shadow {
         Some(shadow)
     }
 
+    #[inline(always)]
     pub(crate) fn has_grids(&self) -> bool {
         self.lines.is_some()
     }
@@ -330,31 +350,36 @@ impl Shadow {
         Some((buffer, offset - from, bytes))
     }
 
+    #[inline(always)]
     pub(crate) fn fed(&self) -> bool {
         self.fed
     }
 
+    #[inline(always)]
     pub(crate) fn writes_stay(&self) -> bool {
         self.fed
     }
 
+    #[inline(always)]
     pub(crate) fn readback(&self) -> Option<&Arc<crate::Graphics::CopyBack::Readbacks::Readback>> {
         self.readback.as_ref()
     }
 
+    #[inline(always)]
     pub(crate) fn uploaded(&self) -> bool {
         self.uploaded.is_some()
     }
 
-
-    pub(in crate::Graphics::Lighting::Shadow) fn uploaded_copy(object: Arc<crate::Graphics::BufferObjects::Object>) -> Option<Shadow> {
+    pub(in crate::Graphics::Lighting::Shadow) fn uploaded_copy(
+        object: Arc<crate::Graphics::BufferObjects::Object>,
+    ) -> Option<Shadow> {
         let (start, len) = (object.start as u64, object.len as u64);
         let size = len.next_multiple_of(1 << 16);
         let buffer = host()?.uav_buffer(crate::Graphics::HostMemory::Pool::Copies, size)?;
         crate::Graphics::Host::name(&buffer, || {
             format!("buffer object {start:#x}+{len:#x}, uploaded")
         });
-        // SAFETY: a live buffer.
+        // SAFETY: live D3D12 buffer.
         let gpu = unsafe { buffer.GetGPUVirtualAddress() };
         let mut shadow = Shadow::new(buffer, std::ptr::null_mut(), gpu, start, len);
         *shadow.watched.get_mut() = NOT_WATCHED;
@@ -365,28 +390,31 @@ impl Shadow {
         Some(shadow)
     }
 
-    pub(in crate::Graphics::Lighting::Shadow) fn inside(&self, address: usize, len: usize) -> (usize, usize) {
+    #[inline(always)]
+    pub(in crate::Graphics::Lighting::Shadow) fn inside(
+        &self,
+        address: usize,
+        len: usize,
+    ) -> (usize, usize) {
         let (start, end) = (self.start as usize, (self.start + self.len) as usize);
         let from = address.clamp(start, end);
         (from - start, (address + len).clamp(from, end) - start)
     }
 
     #[track_caller]
+    #[inline]
     pub(crate) fn gpu_writes(self: &Arc<Self>, list: &HostList, address: u64, len: u64) {
         let _zone = crate::Profiling::zone_fine!("mirror: shader writes declared");
-
         if self.fed {
             list.hold_copy(self);
             return;
         }
         let len = len.min(self.left(address));
-
         if let Some(object) = &self.uploaded {
             object.leave(crate::Graphics::BufferObjects::Leave::ShaderWrites);
             list.hold_copy(self);
             return;
         }
-
         if self.owned {
             if self.pieces {
                 crate::Graphics::Pieces::gpu_written(address, len);
@@ -476,9 +504,7 @@ impl Shadow {
         }
         let total = self.len as usize;
         let mut before = locked(&self.before, 4);
-        let snapshot = before.get_or_insert_with(|| {
-            pooled(total)
-        });
+        let snapshot = before.get_or_insert_with(|| pooled(total));
         let at = snapshot.as_mut_ptr() as usize;
 
         let mut snaps = SNAPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -498,7 +524,6 @@ impl Shadow {
         found: Vec<(usize, usize)>,
     ) -> usize {
         let _zone = crate::Profiling::zone!("what shaders wrote: copy back");
-
         if self.owned {
             return 0;
         }
@@ -510,19 +535,15 @@ impl Shadow {
         if let Some(before) = &*snapshot
             && from < to
         {
-            // SAFETY: `writing` set the snapshot's bytes of every declared
-
+            // SAFETY: snapshot covers `[from, to)` for every declared write.
             let before =
                 unsafe { std::slice::from_raw_parts(before.as_ptr().add(from), to - from) };
-
             let differing = found;
-
             self.opening(differing.iter().copied());
 
             let (mut title, mut runs) = (Vec::new(), Vec::new());
             for (at, n) in differing {
-                // SAFETY: inside the mapping; only the submitting thread
-
+                // SAFETY: within mapped host copy; exclusive access during copy-back.
                 let host = unsafe { std::slice::from_raw_parts_mut(self.data.add(at), n) };
                 let old = &before[at - from..at - from + n];
                 let read = |first: usize, title: &mut [u8]| {
@@ -531,22 +552,20 @@ impl Shadow {
                 let Some(first) = back_piece(host, old, &mut title, &mut runs, read) else {
                     continue;
                 };
-
                 written += store_runs(start + at + first, &title, &runs);
             }
-
         }
         written
     }
 
+    #[inline]
     pub(in crate::Graphics::Lighting::Shadow) fn compared(&self, from: usize, to: usize) {
+        let delta = (to - from) as u64;
         let (bytes, ranges) = if self.window { (2, 5) } else { (3, 6) };
-        BACK_CLASS[bytes].fetch_add((to - from) as u64, Ordering::Relaxed);
+        BACK_CLASS[bytes].fetch_add(delta, Ordering::Relaxed);
         BACK_CLASS[ranges].fetch_add(1, Ordering::Relaxed);
-        if !self.window && self.len >= 1 << 20 {
-            BACK_CLASS[4].fetch_add((to - from) as u64, Ordering::Relaxed);
+        if !self.window && self.len >= (1 << 20) {
+            BACK_CLASS[4].fetch_add(delta, Ordering::Relaxed);
         }
     }
-
-    
 }

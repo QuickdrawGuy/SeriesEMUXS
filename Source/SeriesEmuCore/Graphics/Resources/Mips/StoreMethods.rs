@@ -1,5 +1,7 @@
 use super::*;
 
+use std::sync::atomic::Ordering::Release;
+
 #[allow(clippy::too_many_arguments)]
 pub(in crate::Graphics::Resources::Mips) fn detile(
     shape: &Shape,
@@ -33,10 +35,13 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
         d.misplaced = true;
         return d;
     }
-    let slices = if three_d { 1 } else { layout.slices };
-    let mut pieces = Vec::new();
-    for level in new.0.max(shift)..new.1.min(layout.desc.mips + shift) {
-        for slice in 0..slices {
+    let slice_count = if three_d { 1 } else { layout.slices };
+    let level_lo = new.0.max(shift);
+    let level_hi = new.1.min(layout.desc.mips + shift);
+    let est = level_hi.saturating_sub(level_lo) as usize * slice_count as usize;
+    let mut pieces = Vec::with_capacity(est);
+    for level in level_lo..level_hi {
+        for slice in 0..slice_count {
             if whole {
                 pieces.push((level, slice));
                 continue;
@@ -56,12 +61,13 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
 
     let mut parts = Vec::with_capacity(pieces.len());
     let mut total = 0u64;
+    let desc = hosted.desc();
     for &(level, slice) in &pieces {
         let Some(sub) = subresource(shape, hosted, level, slice) else {
             d.misplaced = true;
             continue;
         };
-        let Some((mut f, rows, row_bytes, n)) = footprint(hosted.desc(), sub) else {
+        let Some((mut f, rows, row_bytes, n)) = footprint(desc, sub) else {
             d.misplaced = true;
             continue;
         };
@@ -77,36 +83,58 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
         add(NO_UPLOAD, 1);
         return d;
     };
+
     let mut copies = Vec::with_capacity(parts.len());
-    let slices: BTreeSet<u32> = parts.iter().map(|p| p.1).collect();
-    for slice in slices {
+    d.done.reserve(parts.len());
+    if hashes {
+        d.hashes.reserve(parts.len());
+    }
+
+    let mut unique_slices: Vec<u32> = Vec::with_capacity(slice_count as usize);
+    for p in &parts {
+        if !unique_slices.contains(&p.1) {
+            unique_slices.push(p.1);
+        }
+    }
+    unique_slices.sort_unstable();
+
+    let mut detile_parts = Vec::with_capacity(parts.len());
+    let mut slice_indices = Vec::with_capacity(parts.len());
+
+    for slice in unique_slices {
+        let owned_relocated;
         let (r, in_layout) = if whole {
-            (layout.clone(), slice)
+            (layout, slice)
         } else {
-            (relocated(layout, slice, offset, len, &pieces, shift), 0)
+            owned_relocated = relocated(layout, slice, offset, len, &pieces, shift);
+            (&owned_relocated, 0)
         };
-        let these: Vec<&(u32, u32, u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT, u32, u64)> =
-            parts.iter().filter(|p| p.1 == slice).collect();
-        let detile_parts: Vec<crate::Graphics::Texture::Part> = these
-            .iter()
-            .map(
-                |&&(mip, _, _, footprint, rows, _)| crate::Graphics::Texture::Part {
+
+        detile_parts.clear();
+        slice_indices.clear();
+        let mut has_mip0 = false;
+        for (idx, &(mip, s, _, footprint, rows, _)) in parts.iter().enumerate() {
+            if s == slice {
+                has_mip0 |= mip == 0;
+                slice_indices.push(idx);
+                detile_parts.push(crate::Graphics::Texture::Part {
                     mip: mip - shift,
                     slice: in_layout,
                     footprint,
                     rows,
-                },
-            )
-            .collect();
-        if !crate::Graphics::Texture::detile_into(&r, bytes, data, &detile_parts) {
+                });
+            }
+        }
+
+        if !crate::Graphics::Texture::detile_into(r, bytes, data, &detile_parts) {
             add(NOT_DETILED, 1);
             continue;
         }
-        for &&(level, slice, sub, f, rows, row_bytes) in &these {
+        for &idx in &slice_indices {
+            let (level, slice, sub, mut f, rows, row_bytes) = parts[idx];
             d.done.push((level, slice));
             if hashes {
-                // SAFETY: the upload memory holds the footprint, written by
-
+                // SAFETY: upload memory holds the footprint just written by `detile_into`.
                 d.hashes.push(((level, slice), unsafe {
                     piece_hash(data, &f, rows, row_bytes)
                 }));
@@ -115,12 +143,11 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
                 count,
                 u64::from(f.Footprint.RowPitch) * u64::from(rows) * u64::from(f.Footprint.Depth),
             );
-            let mut f = f;
             f.Offset += at;
             copies.push((sub, f));
         }
 
-        if cpu && these.iter().any(|p| p.0 == 0) {
+        if cpu && has_mip0 {
             let m = &layout.mips[0];
             let row_bytes = m.width as usize * layout.desc.element_bytes as usize;
             let mut image = vec![0u8; row_bytes * m.height as usize];
@@ -132,9 +159,10 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
             }
         }
     }
+
     if !copies.is_empty() {
         d.upload = Some(Op::Upload {
-            into: hosted.clone(),
+            into: Arc::clone(hosted),
             buffer,
             copies,
         });
@@ -143,13 +171,20 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
     d
 }
 
-pub(in crate::Graphics::Resources::Mips) fn cpu_image_of(slices: BTreeMap<u32, Vec<u8>>, shape: &Shape) -> Option<CpuImage> {
+pub(in crate::Graphics::Resources::Mips) fn cpu_image_of(
+    slices: BTreeMap<u32, Vec<u8>>,
+    shape: &Shape,
+) -> Option<CpuImage> {
     let layout = shape.layout();
     if (slices.len() as u32) < layout.slices {
         return None;
     }
     let m = layout.mips.first()?;
-    let bytes: Vec<u8> = slices.into_values().flatten().collect();
+    let total: usize = slices.values().map(Vec::len).sum();
+    let mut bytes = Vec::with_capacity(total);
+    for slice in slices.into_values() {
+        bytes.extend_from_slice(&slice);
+    }
     Some(CpuImage {
         bytes: bytes.into(),
         width: layout.desc.width,
@@ -160,7 +195,12 @@ pub(in crate::Graphics::Resources::Mips) fn cpu_image_of(slices: BTreeMap<u32, V
     })
 }
 
-pub(in crate::Graphics::Resources::Mips) fn advance(store: &mut Store, handle: u64, r: &mut Record) -> bool {
+#[inline]
+pub(in crate::Graphics::Resources::Mips) fn advance(
+    store: &mut Store,
+    handle: u64,
+    r: &mut Record,
+) -> bool {
     let mut trim = false;
     while r.changes.front().is_some_and(|c| c.issued && c.open == 0) {
         let Some(c) = r.changes.pop_front() else {
@@ -171,7 +211,12 @@ pub(in crate::Graphics::Resources::Mips) fn advance(store: &mut Store, handle: u
     trim
 }
 
-pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: u64, r: &mut Record, c: Change) -> bool {
+pub(in crate::Graphics::Resources::Mips) fn complete(
+    store: &mut Store,
+    handle: u64,
+    r: &mut Record,
+    c: Change,
+) -> bool {
     if c.read_failed {
         return false;
     }
@@ -191,8 +236,8 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
             handle,
             r,
             c.first,
-            shape.clone(),
-            hosted.clone(),
+            Arc::clone(&shape),
+            Arc::clone(&hosted),
             Vec::new(),
         );
         let trim = if let (Some(old_name), Some((_, _, old))) = (r.shown_name, &r.shown) {
@@ -219,10 +264,14 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
     } else {
         layout.slices
     };
-    let missing = (c.new.0..c.new.1.min(layout.desc.mips))
-        .flat_map(|level| (0..slices).map(move |slice| (level, slice)))
-        .filter(|p| !c.done.contains(p))
-        .count();
+    let mut missing = 0usize;
+    for level in c.new.0..c.new.1.min(layout.desc.mips) {
+        for slice in 0..slices {
+            if !c.done.contains(&(level, slice)) {
+                missing += 1;
+            }
+        }
+    }
     if missing > 0 {
         premise(PLACE, || {
             format!(
@@ -244,7 +293,7 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
 
     let mut hashes = c.hashes;
     let mut ops = Vec::new();
-    let mut copied_bytes = 0;
+    let mut copied_bytes = 0u64;
     let kept = c.new.1..layout.desc.mips;
     if !kept.is_empty() {
         let Some((_, old_shape, old)) = &r.shown else {
@@ -255,7 +304,9 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
             });
             return false;
         };
-        let mut subresources = Vec::new();
+        let mut subresources =
+            Vec::with_capacity((kept.end - kept.start) as usize * slices as usize);
+        let desc = hosted.desc();
         for level in kept {
             for slice in 0..slices {
                 let (Some(from), Some(to)) = (
@@ -270,15 +321,15 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
                     return false;
                 };
                 subresources.push((from, to));
-                copied_bytes += footprint(hosted.desc(), to).map_or(0, |f| f.3);
+                copied_bytes += footprint(desc, to).map_or(0, |f| f.3);
                 if let Some(&h) = r.shown_hashes.as_ref().and_then(|h| h.get(&(level, slice))) {
                     hashes.insert((level, slice), h);
                 }
             }
         }
         ops.push(Op::Copy {
-            from: old.clone(),
-            into: hosted.clone(),
+            from: Arc::clone(old),
+            into: Arc::clone(&hosted),
             subresources,
         });
     }
@@ -290,7 +341,14 @@ pub(in crate::Graphics::Resources::Mips) fn complete(store: &mut Store, handle: 
         add(CARD_COPIES, subresources.len() as u64);
         add(CARD_BYTES, copied_bytes);
     }
-    exchange(handle, r, c.first, shape.clone(), hosted.clone(), ops);
+    exchange(
+        handle,
+        r,
+        c.first,
+        Arc::clone(&shape),
+        Arc::clone(&hosted),
+        ops,
+    );
     let hashes = kept_check().then(|| Arc::new(hashes));
     let indexed = match c.name {
         Some(name) => store
@@ -321,23 +379,22 @@ pub(in crate::Graphics::Resources::Mips) fn exchange(
 ) {
     ops.push(Op::Shows {
         handle,
-        hosted: hosted.clone(),
+        hosted: Arc::clone(&hosted),
     });
     add(EXCHANGED, 1);
     let mip_id = MipIdentity::of_range(&r.range);
     let mut queued = OPS.lock().unwrap_or_else(|e| e.into_inner());
     crate::Graphics::TextureEvents::handle_shows(handle, r.key, first, shape, hosted, mip_id);
     queued.extend(ops);
+    OPS_NONEMPTY.store(true, Release);
 }
 
 #[derive(Clone, Debug)]
 pub struct CpuImage {
     pub bytes: std::sync::Arc<[u8]>,
-
     pub width: u32,
     pub height: u32,
     pub depth: u32,
-
     pub row_bytes: u32,
     pub rows: u32,
 }
@@ -356,26 +413,20 @@ pub(in crate::Graphics::Resources::Mips) const GOING_FRAMES: u64 = 3;
 
 pub(in crate::Graphics::Resources::Mips) struct Stored {
     pub(in crate::Graphics::Resources::Mips) hosted: Arc<Hosted>,
-
     pub(in crate::Graphics::Resources::Mips) key: [u32; 14],
-
     pub(in crate::Graphics::Resources::Mips) users: u32,
     pub(in crate::Graphics::Resources::Mips) since: u64,
     pub(in crate::Graphics::Resources::Mips) bytes: u64,
-
     pub(in crate::Graphics::Resources::Mips) hashes: Option<Arc<Hashes>>,
 }
 
 #[derive(Default)]
 pub(in crate::Graphics::Resources::Mips) struct Store {
     pub(in crate::Graphics::Resources::Mips) by_name: HashMap<Name, Stored>,
-
     pub(in crate::Graphics::Resources::Mips) kept: BTreeMap<u64, Name>,
     pub(in crate::Graphics::Resources::Mips) tick: u64,
     pub(in crate::Graphics::Resources::Mips) kept_bytes: u64,
-
     pub(in crate::Graphics::Resources::Mips) going: VecDeque<(u64, u64, u64)>,
-
     pub(in crate::Graphics::Resources::Mips) looked: u64,
 }
 
@@ -407,12 +458,15 @@ impl Store {
         if s.users == 0 {
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            if self.kept.is_empty() {
+                HAS_KEPT.store(false, Release);
+            }
             add(FROM_KEPT, 1);
         } else {
             add(FROM_SHOWN, 1);
         }
         s.users += 1;
-        Some((s.hosted.clone(), s.hashes.clone()))
+        Some((Arc::clone(&s.hosted), s.hashes.clone()))
     }
 
     pub(in crate::Graphics::Resources::Mips) fn enter(
@@ -429,12 +483,15 @@ impl Store {
             }
             self.kept.remove(&s.since);
             self.kept_bytes = self.kept_bytes.saturating_sub(s.bytes);
+            if self.kept.is_empty() {
+                HAS_KEPT.store(false, Release);
+            }
             add(SUPERSEDED, 1);
         }
         self.by_name.insert(
             name,
             Stored {
-                hosted: hosted.clone(),
+                hosted: Arc::clone(hosted),
                 key,
                 users: 1,
                 since: 0,
@@ -445,7 +502,11 @@ impl Store {
         true
     }
 
-    pub(in crate::Graphics::Resources::Mips) fn release(&mut self, name: Name, hosted: &Arc<Hosted>) -> bool {
+    pub(in crate::Graphics::Resources::Mips) fn release(
+        &mut self,
+        name: Name,
+        hosted: &Arc<Hosted>,
+    ) -> bool {
         let Some(s) = self
             .by_name
             .get_mut(&name)
@@ -465,6 +526,7 @@ impl Store {
         (s.since, s.bytes) = (self.tick, bytes);
         self.kept.insert(self.tick, name);
         self.kept_bytes += bytes;
+        HAS_KEPT.store(true, Release);
         add(KEPT_ENTERED, 1);
         true
     }
@@ -480,11 +542,12 @@ impl Store {
             return Vec::new();
         }
         self.looked = frame;
+        LAST_TRIM_FRAME.store(frame, Relaxed);
         let Some(f) = figures else {
             premise(KEPT_NO_BUDGET, || {
                 "the system reports no budget for the card's memory: nothing is kept".into()
             });
-            let mut evicted = Vec::new();
+            let mut evicted = Vec::with_capacity(self.kept.len());
             while let Some((s, _)) = self.drop_oldest(frame) {
                 evicted.push(s);
             }
@@ -519,8 +582,14 @@ impl Store {
         evicted
     }
 
-    pub(in crate::Graphics::Resources::Mips) fn drop_oldest(&mut self, frame: u64) -> Option<(Stored, u64)> {
+    pub(in crate::Graphics::Resources::Mips) fn drop_oldest(
+        &mut self,
+        frame: u64,
+    ) -> Option<(Stored, u64)> {
         let (_, name) = self.kept.pop_first()?;
+        if self.kept.is_empty() {
+            HAS_KEPT.store(false, Release);
+        }
         let s = self.by_name.remove(&name)?;
         let bytes = s.bytes;
         self.kept_bytes = self.kept_bytes.saturating_sub(bytes);
@@ -535,5 +604,4 @@ impl Store {
 }
 
 pub(in crate::Graphics::Resources::Mips) const MAX_TRIM_EVICTIONS: usize = 96;
-
 pub(in crate::Graphics::Resources::Mips) const CRITICAL_BUDGET_HEADROOM: u64 = 384 << 20;

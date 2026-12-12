@@ -1,5 +1,9 @@
 use super::*;
 
+use std::sync::atomic::AtomicBool;
+
+static HAS_RETIRED: AtomicBool = AtomicBool::new(false);
+
 #[repr(C)]
 pub(in crate::Graphics::Host) struct GoneMethods {
     pub(in crate::Graphics::Host) query: unsafe extern "system" fn(
@@ -21,7 +25,11 @@ pub(in crate::Graphics::Host) static GONE_METHODS: GoneMethods = GoneMethods {
 };
 
 impl Gone {
-    pub(in crate::Graphics::Host) fn attach(object: &ID3D12Resource, what: &'static str, shape: String) {
+    pub(in crate::Graphics::Host) fn attach(
+        object: &ID3D12Resource,
+        what: &'static str,
+        shape: String,
+    ) {
         Gone::attach_as(object, &GONE_KEY, what, shape);
     }
 
@@ -37,13 +45,15 @@ impl Gone {
             what,
             shape,
         }));
-        // SAFETY: a COM object of ours, its first field its method table;
-
+        // SAFETY: `Gone` begins with an `IUnknown`-compatible vtable pointer.
         let unknown = unsafe { windows::core::IUnknown::from_raw(gone.cast()) };
-        // SAFETY: a plain call on a live object; the host takes a reference
-
+        // SAFETY: live D3D12 resource; COM takes its own reference.
         if let Err(e) = unsafe { object.SetPrivateDataInterface(key, &unknown) } {
-            tracing::warn!(error = %e, what, "noted host objects: one takes no private data; its end is not said");
+            tracing::warn!(
+                error = %e,
+                what,
+                "noted host objects: one takes no private data; its end is not said"
+            );
         }
     }
 
@@ -55,7 +65,7 @@ impl Gone {
         if out.is_null() {
             return windows::Win32::Foundation::E_POINTER;
         }
-        // SAFETY: the caller passes an interface id and a place for the answer.
+        // SAFETY: `this` is a live `Gone` and `out` is verified non-null.
         unsafe {
             if !iid.is_null() && *iid == windows::core::IUnknown::IID {
                 Gone::add_ref(this);
@@ -67,22 +77,26 @@ impl Gone {
         windows::Win32::Foundation::E_NOINTERFACE
     }
 
-    pub(in crate::Graphics::Host) unsafe extern "system" fn add_ref(this: *mut std::ffi::c_void) -> u32 {
-        // SAFETY: a live `Gone`.
+    pub(in crate::Graphics::Host) unsafe extern "system" fn add_ref(
+        this: *mut std::ffi::c_void,
+    ) -> u32 {
+        // SAFETY: `this` is a live `Gone`.
         unsafe { &*this.cast::<Gone>() }
             .refs
             .fetch_add(1, Ordering::Relaxed)
             + 1
     }
 
-    pub(in crate::Graphics::Host) unsafe extern "system" fn release(this: *mut std::ffi::c_void) -> u32 {
-        // SAFETY: a live `Gone`.
+    pub(in crate::Graphics::Host) unsafe extern "system" fn release(
+        this: *mut std::ffi::c_void,
+    ) -> u32 {
+        // SAFETY: `this` is a live `Gone`.
         let left = unsafe { &*this.cast::<Gone>() }
             .refs
             .fetch_sub(1, Ordering::AcqRel)
             - 1;
         if left == 0 {
-            // SAFETY: the last reference: made by `Box::into_raw` in `attach`.
+            // SAFETY: last reference; paired with `Box::into_raw` in `attach_as`.
             let gone = unsafe { Box::from_raw(this.cast::<Gone>()) };
             tracing::debug!(
                 what = gone.what,
@@ -209,13 +223,17 @@ impl DropGrave {
                 pending: pending_count,
             }),
             Err(e) => {
-                tracing::warn!(error = %e, "retired drops: could not start SeriesEmu-drop thread; dropping inline");
+                tracing::warn!(
+                    error = %e,
+                    "retired drops: could not start SeriesEmu-drop thread; dropping inline"
+                );
                 None
             }
         }
     }
 }
 
+#[inline]
 pub(in crate::Graphics::Host) fn send_to_grave(work: DropWork) {
     static GRAVE: OnceLock<Option<DropGrave>> = OnceLock::new();
     let grave = GRAVE.get_or_init(DropGrave::spawn);
@@ -239,10 +257,12 @@ pub(in crate::Graphics::Host) fn send_to_grave(work: DropWork) {
     }
 }
 
+#[inline]
 pub(crate) fn drop_later<T: 'static>(object: T) {
     send_to_grave(DropWork::One(Retired(Box::new(object))));
 }
 
+#[inline]
 pub(crate) fn retire<T: 'static>(object: T) {
     let started = STARTED.load(Ordering::Acquire);
     if started <= FINISHED.load(Ordering::Acquire) {
@@ -251,29 +271,46 @@ pub(crate) fn retire<T: 'static>(object: T) {
         return;
     }
     RETIREMENTS[1].fetch_add(1, Ordering::Relaxed);
-    RETIRED
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .push((started, Retired(Box::new(object))));
+    let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
+    retired.push((started, Retired(Box::new(object))));
+    HAS_RETIRED.store(true, Ordering::Release);
 }
 
 pub(in crate::Graphics::Host) fn bury(finished: u64) {
+    if !HAS_RETIRED.load(Ordering::Acquire) {
+        return;
+    }
     let _zone = crate::Profiling::zone!("host: bury");
     let done: Vec<Retired> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());
         if retired.is_empty() {
+            HAS_RETIRED.store(false, Ordering::Release);
             return;
         }
         let mut done = Vec::new();
-        let mut keep = Vec::new();
-        for (at, item) in std::mem::take(&mut *retired) {
-            if at <= finished {
+        let mut write = 0usize;
+        for read in 0..retired.len() {
+            if retired[read].0 <= finished {
+                // Swap-extract without allocating a second `keep` Vec.
+                let (_, item) = std::mem::replace(
+                    &mut retired[read],
+                    (0, Retired(Box::new(()))),
+                );
                 done.push(item);
             } else {
-                keep.push((at, item));
+                if write != read {
+                    retired.swap(write, read);
+                }
+                write += 1;
             }
         }
-        *retired = keep;
+        retired.truncate(write);
+        if retired.is_empty() {
+            HAS_RETIRED.store(false, Ordering::Release);
+            if retired.capacity() > 1024 {
+                retired.shrink_to(256);
+            }
+        }
         done
     };
     if !done.is_empty() {
@@ -289,6 +326,7 @@ pub(in crate::Graphics::Host) static TRAIL: Mutex<std::collections::VecDeque<(u6
 
 pub(in crate::Graphics::Host) const TRAIL_MOST: usize = 96;
 
+#[inline]
 pub(crate) fn now_us() -> u64 {
     static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
     EPOCH
@@ -297,8 +335,9 @@ pub(crate) fn now_us() -> u64 {
         .as_micros() as u64
 }
 
+#[inline(always)]
 pub(crate) fn thread_id() -> u32 {
-    // SAFETY: a plain query.
+    // SAFETY: plain Win32 query.
     unsafe { windows::Win32::System::Threading::GetCurrentThreadId() }
 }
 
@@ -314,6 +353,7 @@ pub(crate) fn trail(what: impl FnOnce() -> String) {
 pub(in crate::Graphics::Host) static SUBMITTING: [std::sync::atomic::AtomicU64; 3] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
+#[inline]
 pub(in crate::Graphics::Host) fn submitting(phase: u64, lists: usize) {
     SUBMITTING[1].store(lists as u64, Ordering::Relaxed);
     SUBMITTING[2].store(now_us(), Ordering::Relaxed);
@@ -377,7 +417,7 @@ pub(crate) fn removal_context() -> String {
 }
 
 pub(crate) fn log_removal_context() {
-    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SAID: AtomicBool = AtomicBool::new(false);
     if SAID.swap(true, Ordering::Relaxed) {
         return;
     }
@@ -414,6 +454,7 @@ pub(in crate::Graphics::Host) static CARD_CLOCK_US: [std::sync::atomic::AtomicU6
 pub(in crate::Graphics::Host) static WORKING: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
+#[inline]
 pub(in crate::Graphics::Host) fn working(on: bool) -> bool {
     let now = now_us() + 1;
     let since = WORKING[1].swap(if on { now } else { 0 }, Ordering::Relaxed);
@@ -423,6 +464,7 @@ pub(in crate::Graphics::Host) fn working(on: bool) -> bool {
     since != 0
 }
 
+#[inline]
 pub(in crate::Graphics::Host) fn worked() -> u64 {
     let since = WORKING[1].load(Ordering::Relaxed);
     let now = if since != 0 {
@@ -433,32 +475,25 @@ pub(in crate::Graphics::Host) fn worked() -> u64 {
     WORKING[0].load(Ordering::Relaxed) + now
 }
 
+#[inline]
 pub(in crate::Graphics::Host) fn stood(since: std::time::Instant) {
     CARD_CLOCK_US[2].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
 }
 
 pub(in crate::Graphics::Host) struct CardClock {
     pub(in crate::Graphics::Host) fences: [ID3D12Fence; 2],
-
     pub(in crate::Graphics::Host) host: [ID3D12Fence; 2],
     pub(in crate::Graphics::Host) state: Mutex<ClockState>,
-
     pub(in crate::Graphics::Host) sent: [std::sync::Condvar; 2],
-
     pub(in crate::Graphics::Host) waits: [std::sync::Condvar; 2],
 }
 
 pub(in crate::Graphics::Host) struct ClockState {
     pub(in crate::Graphics::Host) sent: [u64; 2],
-
     pub(in crate::Graphics::Host) idle: [Option<std::time::Instant>; 2],
-
     pub(in crate::Graphics::Host) none: Option<(std::time::Instant, u64)>,
-
     pub(in crate::Graphics::Host) waits: [std::collections::VecDeque<(u64, u64)>; 2],
-
     pub(in crate::Graphics::Host) held: [Option<std::time::Instant>; 2],
-
     pub(in crate::Graphics::Host) both: Option<std::time::Instant>,
 }
 
@@ -472,12 +507,12 @@ pub(in crate::Graphics::Host) fn clock_both(state: &mut ClockState) {
 }
 
 pub(in crate::Graphics::Host) fn card_clock_held(clock: &'static CardClock, queue: usize) {
-    // SAFETY: a plain event of our own.
+    // SAFETY: plain Win32 event creation.
     let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else {
         return;
     };
     let reached = |fence: &ID3D12Fence, value: u64| {
-        // SAFETY: a plain query; the fence and this thread's event.
+        // SAFETY: plain fence query and wait on thread-owned event.
         unsafe {
             if fence.GetCompletedValue() < value && fence.SetEventOnCompletion(value, event).is_ok()
             {
@@ -500,7 +535,7 @@ pub(in crate::Graphics::Host) fn card_clock_held(clock: &'static CardClock, queu
             }
         };
         reached(&clock.fences[queue], before);
-        // SAFETY: a plain query.
+        // SAFETY: plain fence query.
         if unsafe { clock.host[other].GetCompletedValue() } >= value {
             continue;
         }
@@ -519,8 +554,7 @@ pub(in crate::Graphics::Host) fn card_clock_held(clock: &'static CardClock, queu
     }
 }
 
-// SAFETY: fences (free-threaded) behind a lock.
+// SAFETY: free-threaded D3D12 fences behind a mutex.
 unsafe impl Send for CardClock {}
-
 // SAFETY: as above.
 unsafe impl Sync for CardClock {}

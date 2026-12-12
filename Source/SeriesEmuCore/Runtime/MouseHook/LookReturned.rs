@@ -95,20 +95,14 @@ pub(in crate::Runtime::MouseHook) static BLEND_LATCH: Mutex<(usize, u64, i32, i3
 
 pub(in crate::Runtime::MouseHook) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// The mouse turns the camera directly from raw input (1:1, no stick
-/// emulation), on by default with mouse and keyboard; mouse camera=stick`
-/// (or `0`/`off`) puts the mouse back on the emulated right stick. While a
+/// The mouse can turn the camera directly from raw input (1:1, no stick
+/// emulation). While a
 /// drag drives a stick (Alt or a side button held: hotwiring and the like),
 /// the camera is left alone and the drag goes to the stick ([`set_dragging`]).
-pub(in crate::Runtime::MouseHook) static WANTED: LazyLock<bool> = LazyLock::new(|| {
-    Mouse::mnk_enabled()
-        && !Err::<String, std::env::VarError>(std::env::VarError::NotPresent).is_ok_and(|v| {
-            matches!(
-                v.trim().to_ascii_lowercase().as_str(),
-                "stick" | "0" | "off" | "false"
-            )
-        })
-});
+///
+/// Off: the mouse drives the emulated right stick, which the game turns with its own
+/// controller smoothing.
+pub(in crate::Runtime::MouseHook) static WANTED: LazyLock<bool> = LazyLock::new(|| false);
 
 pub(in crate::Runtime::MouseHook) static DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

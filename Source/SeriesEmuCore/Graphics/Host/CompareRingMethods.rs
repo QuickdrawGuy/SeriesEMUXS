@@ -486,7 +486,7 @@ pub(in crate::Graphics::Host) static CARD_PASSES: [std::sync::atomic::AtomicU64;
 pub(in crate::Graphics::Host) struct CardRange {
     pub(in crate::Graphics::Host) shadow: std::sync::Arc<crate::Graphics::Shadow::Shadow>,
 
-    pub(in crate::Graphics::Host) declared: (usize, usize),
+   
     pub(in crate::Graphics::Host) span: crate::Graphics::Shadow::CardSpan,
 
     pub(in crate::Graphics::Host) at: u32,

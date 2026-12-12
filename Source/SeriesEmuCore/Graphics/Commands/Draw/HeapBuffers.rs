@@ -370,22 +370,18 @@ impl State {
         if x != 0
             && y != 0
             && z != 0
+            && !crate::ShaderIr::Emit::hw_rt()
             && let Some(stage) = p.stages.first()
+            && let Some(role) = crate::Graphics::Ambient::role_by_hash(&stage.shader.hash)
         {
-            if !crate::ShaderIr::Emit::hw_rt()
-                && let Some(role) = crate::Graphics::Ambient::role_by_hash(&stage.shader.hash)
+            if role == crate::Graphics::Ambient::Role::Miss && self.maybe_fast_clamp_miss(list, p) {
+            } else if (crate::Graphics::Ambient::on()
+                || crate::Graphics::Ambient::neutral_level().is_some())
+                && self.ambient_with(list, p, role, false)
             {
-                if role == crate::Graphics::Ambient::Role::Miss
-                    && self.maybe_fast_clamp_miss(list, p)
-                {
-                } else if (crate::Graphics::Ambient::on()
-                    || crate::Graphics::Ambient::neutral_level().is_some())
-                    && self.ambient_with(list, p, role, false)
-                {
-                    self.host_pipeline = 0;
-                    self.host_roots[1] = 0;
-                    self.sent.begin(true);
-                }
+                self.host_pipeline = 0;
+                self.host_roots[1] = 0;
+                self.sent.begin(true);
             }
         }
     }

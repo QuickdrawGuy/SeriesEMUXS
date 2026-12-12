@@ -1,21 +1,6 @@
 use super::*;
 
 #[cfg(windows)]
-pub(in crate::Runtime::Modules::GameInput::Mouse) extern "system" fn raw_input_window_proc(
-    hwnd: windows_sys::Win32::Foundation::HWND,
-    message: u32,
-    wparam: windows_sys::Win32::Foundation::WPARAM,
-    lparam: windows_sys::Win32::Foundation::LPARAM,
-) -> windows_sys::Win32::Foundation::LRESULT {
-    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
-    if message == wm::WM_INPUT {
-        handle_raw_input_lparam(lparam, true);
-    }
-    // SAFETY: standard default processing (also performs required WM_INPUT cleanup).
-    unsafe { wm::DefWindowProcW(hwnd, message, wparam, lparam) }
-}
-
-#[cfg(windows)]
 pub(in crate::Runtime::Modules::GameInput::Mouse) fn handle_raw_input_lparam(lparam: isize, check_foreground: bool) {
     use windows_sys::Win32::UI::Input::{
         GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTHEADER, RID_INPUT, RIM_TYPEMOUSE,
@@ -74,10 +59,6 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
         let _ = super::super::KbmInput::current_controls();
     } else {
         let _ = load_config();
-    }
-    if super::super::fast_input() && ensure_raw_input_thread() {
-        REGISTERED.store(true, Ordering::Relaxed);
-        return;
     }
     let rid = RAWINPUTDEVICE {
         usUsagePage: 0x01,

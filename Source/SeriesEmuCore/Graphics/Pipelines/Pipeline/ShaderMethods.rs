@@ -21,7 +21,6 @@ pub(crate) struct Bytecode {
 #[repr(C)]
 pub(crate) struct GraphicsHead {
     pub(in crate::Graphics::Pipelines::Pipeline) root: This,
-
     pub(in crate::Graphics::Pipelines::Pipeline) stages: [Bytecode; 5],
 }
 
@@ -33,15 +32,11 @@ pub(crate) struct ComputeHead {
 
 pub(crate) struct Shader {
     pub(crate) stage: &'static str,
-
     pub(crate) hash: String,
     pub(in crate::Graphics::Pipelines::Pipeline) container: Vec<u8>,
     pub(in crate::Graphics::Pipelines::Pipeline) translated: OnceLock<Option<Translated>>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) quad: OnceLock<Option<Translated>>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) native_meta: OnceLock<NativeMeta>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) quad_mask_ps: OnceLock<Option<Arc<Shader>>>,
 }
 
@@ -51,11 +46,10 @@ impl std::fmt::Debug for Shader {
     }
 }
 
-/// Every shader container seen, by its full hash. Read under a shared lock:
-/// pipelines made on many threads at once look up known containers far more
-/// often than they add one.
-pub(in crate::Graphics::Pipelines::Pipeline) static SHADERS: std::sync::RwLock<Option<HashMap<[u8; 32], Arc<Shader>>>> =
-    std::sync::RwLock::new(None);
+/// Every shader container seen, keyed by its full BLAKE3 hash.
+pub(in crate::Graphics::Pipelines::Pipeline) static SHADERS: std::sync::RwLock<
+    Option<HashMap<[u8; 32], Arc<Shader>>>,
+> = std::sync::RwLock::new(None);
 
 pub(in crate::Graphics::Pipelines::Pipeline) static KEPT: [std::sync::atomic::AtomicU64; 4] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 4];
@@ -71,16 +65,27 @@ pub(crate) fn kept() -> [u64; 4] {
     ]
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
+#[inline]
+pub(in crate::Graphics::Pipelines::Pipeline) fn shader(
+    stage: &'static str,
+    bytes: &[u8],
+) -> Arc<Shader> {
     shader_hashed(stage, bytes, blake3::hash(bytes))
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn find_shader(full: blake3::Hash) -> Option<Arc<Shader>> {
+#[inline]
+pub(in crate::Graphics::Pipelines::Pipeline) fn find_shader(
+    full: blake3::Hash,
+) -> Option<Arc<Shader>> {
     let shaders = SHADERS.read().unwrap_or_else(|e| e.into_inner());
     shaders.as_ref()?.get(full.as_bytes()).cloned()
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn shader_hashed(stage: &'static str, bytes: &[u8], full: blake3::Hash) -> Arc<Shader> {
+pub(in crate::Graphics::Pipelines::Pipeline) fn shader_hashed(
+    stage: &'static str,
+    bytes: &[u8],
+    full: blake3::Hash,
+) -> Arc<Shader> {
     if let Some(known) = find_shader(full) {
         return known;
     }
@@ -106,25 +111,20 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn shader_hashed(stage: &'static st
 
 pub(crate) struct NativeMeta {
     pub(crate) used: Vec<crate::ShaderIr::UsedResource>,
-
     pub(crate) stores: bool,
-
     pub(crate) stores_by_address: bool,
-
     pub(crate) stores_images: bool,
-
     pub(crate) threads: Option<[u32; 3]>,
 }
 
 pub(crate) struct Translated {
     pub(crate) host: crate::ShaderIr::Emit::HostShader,
-
     pub(crate) replaced: bool,
-
     pub(in crate::Graphics::Pipelines::Pipeline) plan: OnceLock<Arc<Host::Plan>>,
 }
 
 impl Translated {
+    #[inline]
     pub(crate) fn plan(&self, shader: &Shader) -> Arc<Host::Plan> {
         self.plan
             .get_or_init(|| Arc::new(Host::Plan::of(self, shader.native_meta())))
@@ -132,22 +132,27 @@ impl Translated {
     }
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn shader_save_dir() -> Option<&'static std::path::Path> {
+#[inline(always)]
+pub(in crate::Graphics::Pipelines::Pipeline) fn shader_save_dir() -> Option<&'static std::path::Path>
+{
     static DIR: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| None::<std::ffi::OsString>.map(std::path::PathBuf::from))
         .as_deref()
 }
 
 impl Shader {
+    #[inline(always)]
     pub(crate) fn container_len(&self) -> usize {
         self.container.len()
     }
 
+    #[inline]
     pub(crate) fn native_meta(&self) -> &NativeMeta {
         self.native_meta
             .get_or_init(|| native_meta_of(&self.container))
     }
 
+    #[inline]
     pub(crate) fn translated(&self) -> Option<&Translated> {
         timed(&self.translated, || {
             let zone = crate::Profiling::zone!("shader translation", "{} {}", self.stage, self.hash);
@@ -190,7 +195,7 @@ impl Shader {
                     t.replaced = applied.is_some();
                     if without && applied.is_none() {
                         done = Err(
-                            "it does not translate, and its replacement was refused".to_owned()
+                            "it does not translate, and its replacement was refused".to_owned(),
                         );
                     }
                 }
@@ -231,6 +236,7 @@ impl Shader {
         })
     }
 
+    #[inline]
     pub(crate) fn quad_translated(&self) -> Option<&Translated> {
         timed(&self.quad, || {
             if self.stage != "pixel" || self.translated()?.replaced {
@@ -249,7 +255,7 @@ impl Shader {
             drop(zone);
             match done {
                 Ok(t) => {
-                    if false || tracing::enabled!(tracing::Level::TRACE) {
+                    if tracing::enabled!(tracing::Level::TRACE) {
                         let first = depth_first(&self.container);
                         let meta = self.native_meta();
                         let stores = meta.stores || meta.stores_images;
@@ -278,13 +284,12 @@ impl Shader {
 pub(crate) static TRANSLATION_NS: [std::sync::atomic::AtomicU64; 2] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn timed(
+#[cold]
+#[inline(never)]
+fn timed_init(
     cell: &OnceLock<Option<Translated>>,
     init: impl FnOnce() -> Option<Translated>,
 ) -> Option<&Translated> {
-    if let Some(t) = cell.get() {
-        return t.as_ref();
-    }
     let began = std::time::Instant::now();
     let mut made_here = false;
     let t = cell.get_or_init(|| {
@@ -294,6 +299,17 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn timed(
     let ns = u64::try_from(began.elapsed().as_nanos()).unwrap_or(u64::MAX);
     TRANSLATION_NS[usize::from(!made_here)].fetch_add(ns, std::sync::atomic::Ordering::Relaxed);
     t.as_ref()
+}
+
+#[inline(always)]
+pub(in crate::Graphics::Pipelines::Pipeline) fn timed(
+    cell: &OnceLock<Option<Translated>>,
+    init: impl FnOnce() -> Option<Translated>,
+) -> Option<&Translated> {
+    if let Some(t) = cell.get() {
+        return t.as_ref();
+    }
+    timed_init(cell, init)
 }
 
 pub(in crate::Graphics::Pipelines::Pipeline) fn depth_first(container: &[u8]) -> bool {
@@ -306,7 +322,7 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn depth_first(container: &[u8]) ->
     };
     programs.iter().any(|p| {
         matches!((p.stage, &p.io), (HwStage::Ps, StageIo::Ps { db_shader_control, .. })
-            if db_shader_control & 1 << 12 != 0 && db_shader_control & (0b111 | 1 << 8) == 0)
+            if (db_shader_control & (1 << 12)) != 0 && (db_shader_control & (0b111 | (1 << 8))) == 0)
     })
 }
 
@@ -337,7 +353,6 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
             });
             Some(Arc::new(Shader {
                 stage: "pixel",
-
                 hash: format!("{}-quad-mask", first.hash),
                 container: Vec::new(),
                 translated,
@@ -349,11 +364,14 @@ pub(crate) fn quad_mask_stage(first: &Shader) -> Option<Arc<Shader>> {
         .clone()
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn untranslated(container: &[u8], hash: &str, stage: &str) -> Option<Translated> {
-    use crate::ShaderIr::{Container, FourCC};
+pub(in crate::Graphics::Pipelines::Pipeline) fn untranslated(
+    container: &[u8],
+    hash: &str,
+    stage: &str,
+) -> Option<Translated> {
+    use crate::ShaderIr::{Container, FourCC, HwStage};
     let c = Container::parse(container).ok()?;
     let programs = crate::ShaderIr::native_programs(c.part(FourCC::DXIL)?.data).ok()?;
-    use crate::ShaderIr::HwStage;
     let native = programs.iter().find(|p| {
         matches!(
             p.stage,
@@ -368,7 +386,10 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn untranslated(container: &[u8], h
     })
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn translate(container: &[u8], quad_masked: bool) -> Result<Translated, String> {
+pub(in crate::Graphics::Pipelines::Pipeline) fn translate(
+    container: &[u8],
+    quad_masked: bool,
+) -> Result<Translated, String> {
     crate::Graphics::Descriptor::Host::probe_view_limit();
     let host = if quad_masked {
         crate::Graphics::ShaderCache::host_shader_quad_masked(container)?
@@ -449,11 +470,14 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn of_builder(shaders: &[Arc<Shader
         .is_some_and(|programs| programs.iter().any(crate::ShaderIr::Spill::is_spilled))
 }
 
+#[inline(always)]
 pub(crate) fn is_builder(this: This) -> bool {
     !this.is_null() && pipeline(this).builder
 }
 
-pub(in crate::Graphics::Pipelines::Pipeline) fn analyze_stores(program: &crate::ShaderIr::NativeProgram) -> (bool, bool, bool) {
+pub(in crate::Graphics::Pipelines::Pipeline) fn analyze_stores(
+    program: &crate::ShaderIr::NativeProgram,
+) -> (bool, bool, bool) {
     use crate::ShaderIr::Gfx10::{Encoding, decode};
     let Ok(code) = decode(&program.code) else {
         return (true, true, true);
@@ -512,37 +536,53 @@ pub(in crate::Graphics::Pipelines::Pipeline) fn analyze_stores(program: &crate::
 pub(in crate::Graphics::Pipelines::Pipeline) struct Pipeline {
     pub(in crate::Graphics::Pipelines::Pipeline) object: Object,
     pub(in crate::Graphics::Pipelines::Pipeline) packet: [u32; 8],
-
     pub(in crate::Graphics::Pipelines::Pipeline) shaders: Vec<Arc<Shader>>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) bound: std::sync::atomic::AtomicBool,
-
     pub(in crate::Graphics::Pipelines::Pipeline) host: Arc<Make::Pending>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) quad: OnceLock<Arc<Make::Pending>>,
-
     pub(in crate::Graphics::Pipelines::Pipeline) builder: bool,
 }
 
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
-pub(in crate::Graphics::Pipelines::Pipeline) const GRAPHICS_STAGES: [&str; 5] = ["vertex", "pixel", "domain", "hull", "geometry"];
+pub(in crate::Graphics::Pipelines::Pipeline) const GRAPHICS_STAGES: [&str; 5] =
+    ["vertex", "pixel", "domain", "hull", "geometry"];
 
+#[inline(always)]
 pub(in crate::Graphics::Pipelines::Pipeline) fn pipeline<'a>(this: This) -> &'a Pipeline {
-    // SAFETY: the title passes one of our pipelines.
+    // SAFETY: title passes one of our pipeline COM objects.
     unsafe { &*this.cast::<Pipeline>() }
 }
 
+#[cold]
+#[inline(never)]
+fn trace_first_bind(this: This, p: &Pipeline) {
+    if !tracing::enabled!(tracing::Level::TRACE) {
+        return;
+    }
+    let frame = crate::Graphics::Frame::current();
+    for shader in &p.shaders {
+        tracing::trace!(
+            pipeline = ?this,
+            frame,
+            stage = shader.stage,
+            size = shader.container.len(),
+            hash = %shader.hash,
+            "pipeline: first bind"
+        );
+    }
+}
+
+#[inline]
 pub(crate) fn bound(this: This) {
     if this.is_null() {
         return;
     }
     let p = pipeline(this);
-    if p.bound.swap(true, std::sync::atomic::Ordering::Relaxed) {
+    if p.bound.load(std::sync::atomic::Ordering::Relaxed)
+        || p.bound.swap(true, std::sync::atomic::Ordering::Relaxed)
+    {
         return;
     }
-    let frame = crate::Graphics::Frame::current();
-    for shader in &p.shaders {
-        tracing::trace!(pipeline = ?this, frame, stage = shader.stage, size = shader.container.len(), hash = %shader.hash, "pipeline: first bind");
-    }
+    trace_first_bind(this, p);
 }

@@ -1,7 +1,7 @@
 use super::*;
 
 impl Host {
-pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
+    pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         let _zone = crate::Profiling::zone!("copy_send");
         if copies.is_empty() {
             return;
@@ -63,14 +63,13 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         }
     }
 
-    /// Signals [`Host::copy_fence`] behind any unsignalled copy-queue work, so
-    /// [`Host::behind_copies`] has nothing left to signal when a submission
-    /// starts,
-    /// and the copy queue can run and signal while the host list is prepared.
+    #[inline]
     pub(in crate::Graphics::Host) fn signal_copies(&self) {
-        if COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed) {
+        if COPIES_UNSIGNALLED.load(Ordering::Relaxed)
+            && COPIES_UNSIGNALLED.swap(false, Ordering::Relaxed)
+        {
             let value = self.copy_sent.load(Ordering::Acquire) + 1;
-            // SAFETY: our queue and its fence.
+            // SAFETY: our copy queue and its fence.
             if let Err(e) = unsafe { self.copy_queue.Signal(&self.copy_fence, value) } {
                 fail(format_args!(
                     "the copy queue's fence could not be signalled ({e})"
@@ -90,12 +89,11 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         }
         waited[queue] = value;
         COPY_WAITS[0].fetch_add(1, Ordering::Relaxed);
-        // SAFETY: a plain query.
+        // SAFETY: plain fence query.
         if unsafe { self.copy_fence.GetCompletedValue() } >= value {
             return;
         }
-        // SAFETY: our queue and the copy queue's fence, at a value whose
-
+        // SAFETY: our queue and copy fence at an already-signalled value.
         if let Err(e) = unsafe { self.queues[queue].Wait(&self.copy_fence, value) } {
             fail(format_args!(
                 "a host queue could not be told to wait for the copy queue ({e})"
@@ -163,7 +161,11 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         }
     }
 
-    pub(in crate::Graphics::Host) fn texture_drain(&self, number: u64, drained: crate::Graphics::TextureEvents::Drained) {
+    pub(in crate::Graphics::Host) fn texture_drain(
+        &self,
+        number: u64,
+        drained: crate::Graphics::TextureEvents::Drained,
+    ) {
         for (handle, hosted) in drained.unbind {
             crate::Graphics::TextureEvents::linger(handle, hosted, number);
         }
@@ -175,26 +177,26 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
             };
             crate::Graphics::CardZones::layer(&list, true, "layer: texture uploads");
 
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = FastSet::default();
+            let mut textures = Vec::with_capacity(drained.uploads.len());
+            let mut to_copy = Vec::new();
+            let mut to_read = Vec::with_capacity(drained.uploads.len());
 
-            let textures: Vec<(&crate::Graphics::TextureEvents::Hosted, &ID3D12Resource)> = drained
-                .uploads
-                .iter()
-                .map(|u| &*u.hosted)
-                .filter(|h| seen.insert(std::ptr::from_ref(*h) as usize))
-                .filter_map(|h| Some((h, h.texture(crate::Graphics::TextureEvents::Maker::Drain)?)))
-                .collect();
-            let to_copy: Vec<D3D12_RESOURCE_BARRIER> = textures
-                .iter()
-                .filter(|(h, _)| h.ready())
-                .map(|(_, texture)| transition(texture, read, D3D12_RESOURCE_STATE_COPY_DEST))
-                .collect();
-            let to_read: Vec<D3D12_RESOURCE_BARRIER> = textures
-                .iter()
-                .map(|(_, texture)| transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, read))
-                .collect();
-            // SAFETY: the list's last submission finished; live textures and
+            for u in &drained.uploads {
+                let h = &*u.hosted;
+                if !seen.insert(std::ptr::from_ref(h) as usize) {
+                    continue;
+                }
+                if let Some(texture) = h.texture(crate::Graphics::TextureEvents::Maker::Drain) {
+                    if h.ready() {
+                        to_copy.push(transition(texture, read, D3D12_RESOURCE_STATE_COPY_DEST));
+                    }
+                    to_read.push(transition(texture, D3D12_RESOURCE_STATE_COPY_DEST, read));
+                    textures.push(h);
+                }
+            }
 
+            // SAFETY: list's previous submission finished; live textures and upload buffers.
             let sent = unsafe {
                 (|| -> windows::core::Result<()> {
                     if !to_copy.is_empty() {
@@ -243,7 +245,7 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
                     "the texture events' uploads could not be sent ({e})"
                 ));
             }
-            for (h, _) in &textures {
+            for h in textures {
                 h.set_sent(number);
             }
             keep_small(number, (lease, list), Vec::new());
@@ -283,19 +285,22 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
             {
                 return Some(i);
             }
-            let texture = hosted.texture(crate::Graphics::TextureEvents::Maker::Drain)?.clone();
+            let texture = hosted
+                .texture(crate::Graphics::TextureEvents::Maker::Drain)?
+                .clone();
             let state = if hosted.ready() {
                 hosted.rest()
             } else {
                 D3D12_RESOURCE_STATE_COPY_DEST
             };
             seen.push(Seen {
-                hosted: hosted.clone(),
+                hosted: std::sync::Arc::clone(hosted),
                 texture,
                 state,
             });
             Some(seen.len() - 1)
         }
+        #[inline]
         fn move_to(
             seen: &mut [Seen],
             i: usize,
@@ -307,19 +312,19 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
                 seen[i].state = state;
             }
         }
+
         self.graphics_send(crate::Graphics::Queues::SEND_MIP_HANDLES, |_| false);
         let Some((lease, list)) = self.small_list() else {
             fail(format_args!("no host list for the mip handles' copies"));
         };
         crate::Graphics::CardZones::layer(&list, true, "layer: mip handles' copies");
-        let mut seen: Vec<Seen> = Vec::new();
+        let mut seen: Vec<Seen> = Vec::with_capacity(ops.len());
         let mut shows = Vec::new();
         let mut buffers = Vec::new();
-        // SAFETY: the list's last submission finished; live textures and
-
+        // SAFETY: list's previous submission finished; live textures and upload buffers.
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
-                let mut barriers = Vec::new();
+                let mut barriers = Vec::with_capacity(8);
                 for op in &ops {
                     match op {
                         Op::Upload {
@@ -333,7 +338,8 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
                             };
                             move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
                             if !barriers.is_empty() {
-                                list.ResourceBarrier(&std::mem::take(&mut barriers));
+                                list.ResourceBarrier(&barriers);
+                                barriers.clear();
                             }
                             for &(subresource, footprint) in copies {
                                 let to = D3D12_TEXTURE_COPY_LOCATION {
@@ -370,7 +376,8 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
                             );
                             move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
                             if !barriers.is_empty() {
-                                list.ResourceBarrier(&std::mem::take(&mut barriers));
+                                list.ResourceBarrier(&barriers);
+                                barriers.clear();
                             }
                             for &(source, destination) in subresources {
                                 let to = D3D12_TEXTURE_COPY_LOCATION {
@@ -392,7 +399,7 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
                         }
                         Op::Shows { handle, hosted } => {
                             let _ = find(&mut seen, hosted);
-                            shows.push((*handle, hosted.clone()));
+                            shows.push((*handle, std::sync::Arc::clone(hosted)));
                         }
                     }
                 }
@@ -423,9 +430,7 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         }
         for (handle, hosted) in &shows {
             hosted.set_sent(number);
-
             crate::Graphics::TextureEvents::handle_sent(*handle, hosted);
-
             crate::Graphics::Mips::sent(*handle);
         }
         keep_small(number, (lease, list), Vec::new());
@@ -440,7 +445,10 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
             let slots = crate::Graphics::TextureEvents::slots_showing(handle);
             crate::Graphics::Mips::remade(slots.len() as u64);
             for slot in slots {
-                crate::Graphics::Descriptor::remake(slot, crate::Graphics::Descriptor::Host::By::Drain);
+                crate::Graphics::Descriptor::remake(
+                    slot,
+                    crate::Graphics::Descriptor::Host::By::Drain,
+                );
             }
         }
     }
@@ -458,15 +466,17 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
             })
         });
 
-        let mut seen = std::collections::BTreeSet::new();
-        let mut to_copy = Vec::new();
-        let mut back = Vec::new();
+        let mut seen = FastSet::default();
+        let mut to_copy = Vec::with_capacity(uploads.len());
+        let mut back = Vec::with_capacity(uploads.len());
         for u in &uploads {
             if !seen.insert(std::sync::Arc::as_ptr(&u.host) as usize) {
                 continue;
             }
-            let (there, from) =
-                crate::Graphics::Barriers::bracket(&u.host, crate::Graphics::Barriers::ACCESS_COPY_DEST);
+            let (there, from) = crate::Graphics::Barriers::bracket(
+                &u.host,
+                crate::Graphics::Barriers::ACCESS_COPY_DEST,
+            );
             to_copy.extend(there);
             back.extend(from);
         }
@@ -476,8 +486,7 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
             ));
         };
         crate::Graphics::CardZones::layer(&list, true, "layer: uploads into texture objects");
-        // SAFETY: the list's last submission finished; live textures and
-
+        // SAFETY: list's previous submission finished; live textures and upload buffers.
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
                 crate::Graphics::Barriers::record_textures(&list, &to_copy);
@@ -532,18 +541,17 @@ pub(crate) fn copy_send(&self, number: u64, copies: &[CopyUp]) {
         let _host = crate::Graphics::SubmitZones::within(crate::Graphics::SubmitZones::Kind::Host);
         let mut state = clock.state.lock().unwrap_or_else(|e| e.into_inner());
         state.sent[queue] += 1;
-        // SAFETY: our queue and the clock's fence.
+        // SAFETY: our queue and its clock fence.
         let _ = unsafe { self.queues[queue].Signal(&clock.fences[queue], state.sent[queue]) };
         if state.idle[queue].take().is_some() {
             if let Some((since, worked_then)) = state.none.take() {
                 CARD_CLOCK_US[0].fetch_add(since.elapsed().as_micros() as u64, Ordering::Relaxed);
-                CARD_CLOCK_US[1].fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
+                CARD_CLOCK_US[1]
+                    .fetch_add(worked().saturating_sub(worked_then), Ordering::Relaxed);
             }
             clock_both(&mut state);
         }
         drop(state);
         clock.sent[queue].notify_one();
     }
-
-    
 }
