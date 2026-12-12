@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Mutex, Once, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Once, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_D3D12_OPTIONS, D3D12_FEATURE_DATA_D3D12_OPTIONS, D3D12_HEAP_DESC,
@@ -399,24 +399,6 @@ fn peer_limit(peers: &[(usize, u64)], target: usize) -> Option<u64> {
     }
 }
 
-/// Most card memory, across every range, that keeping neighbours apart may take over
-/// the fully shared layout.
-const APART_BUDGET: u64 = 200 << 20;
-
-/// What keeping neighbours apart takes in each range laid out (by the range's start).
-static APART_COSTS: Mutex<BTreeMap<usize, u64>> = Mutex::new(BTreeMap::new());
-
-/// Takes `cost` for the range at `start` when it fits [`APART_BUDGET`] with the other
-/// ranges' (a range laid out again gives back what it held); false, and nothing taken,
-/// when it does not.
-fn apart_cost(start: usize, cost: u64) -> bool {
-    let mut costs = APART_COSTS.lock().unwrap_or_else(|e| e.into_inner());
-    let others: u64 = costs.iter().filter(|&(&s, _)| s != start).map(|(_, &c)| c).sum();
-    let fits = others + cost <= APART_BUDGET;
-    costs.insert(start, if fits { cost } else { 0 });
-    fits
-}
-
 fn lay_out(
     members: &BTreeMap<usize, Member>,
     range: (usize, usize),
@@ -432,8 +414,6 @@ fn lay_out(
         size: u64,
         alignment: u64,
         heap: usize,
-        /// Bytes the member covers in the title's memory.
-        span: u64,
     }
 
     /// Places every member, largest first, at the lowest offset where it overlaps no
@@ -501,13 +481,6 @@ fn lay_out(
         (placed, offsets)
     }
 
-    /// Card memory the packed heaps take.
-    fn held_by(placed: &[Vec<(u64, u64, usize)>; 3]) -> u64 {
-        placed
-            .iter()
-            .map(|there| there.iter().map(|p| p.1).max().unwrap_or(0))
-            .sum()
-    }
 
     let mut ones: Vec<One> = Vec::new();
     let mut on_page: FastHashMap<[usize; 2], Vec<(usize, usize, usize)>> = FastHashMap::default();
@@ -562,7 +535,6 @@ fn lay_out(
             size,
             alignment,
             heap: if one_heap { 0 } else { kind(&m.desc) },
-            span: (m.end - address) as u64,
         });
     }
 
@@ -596,55 +568,38 @@ fn lay_out(
     }
     drop(on_page);
 
-    // Members that share a page of the title's memory may overlap on the host. Two ways:
-    // `shared`: every such pair overlaps freely, as the title has them (the least card memory).
-    // `apart`: only pairs whose bytes mean the same on both sides do: two buffers (plain
-    // bytes), two textures of one shape (one host layout), or true aliases, members laid over
-    // most of each other in the title's memory (one reused for the other, never both in use
-    // at once). Neighbours that only touch at a page edge are both in use; overlapped on the
-    // host, where a texture keeps its texels the card's own way, each shows the other's bytes
-    // as garbage (coloured lines along edges and at the water's edge). `apart` places those
-    // side by side, while what that costs stays within [`APART_BUDGET`].
-    let mut shared: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
-    let mut apart: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
-    let mut kept_apart = 0usize;
+    // Members that share a page of the title's memory overlap on the host by no more bytes
+    // than they share in the title's memory where one of them is drawn into, unless their
+    // bytes mean the same on both sides: two buffers (plain bytes) or two textures of one
+    // shape (one host layout) overlap freely, and so do textures the title only reads. A full overlap of textures of other shapes wrote one over the part of the
+    // other the title still used (coloured lines at edges and the water's edge, blotches in
+    // reflections on paint, glass and floors); neighbours that only touch at a page edge
+    // share no bytes and are placed side by side.
+    let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
     for (&(later, earlier), &common) in &pair_common {
-        shared[later].push((earlier, u64::MAX));
         let (a, b) = (&ones[later], &ones[earlier]);
         let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
             && b.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-        let aliases = common.saturating_mul(2) >= a.span.min(b.span);
-        if buffers || aliases || same(&a.desc, &b.desc) {
-            apart[later].push((earlier, u64::MAX));
+        // Only where something is drawn into (a render target or depth buffer, like the
+        // reflections) does the limit hold; textures the title only reads overlap freely.
+        let drawn = |d: &D3D12_RESOURCE_DESC| d.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER && kind(d) == 0;
+        let limit = if buffers || same(&a.desc, &b.desc) || !(drawn(&a.desc) || drawn(&b.desc)) {
+            u64::MAX
         } else {
-            kept_apart += 1;
+            common
+        };
+        if limit > 0 {
+            peers[later].push((earlier, limit));
         }
     }
-    for list in shared.iter_mut().chain(apart.iter_mut()) {
+    for list in &mut peers {
         if list.len() > 8 {
             list.sort_unstable_by_key(|&(earlier, _)| earlier);
         }
     }
 
     let heaps_n = if one_heap { 1 } else { 3 };
-    let (placed, offsets) = if kept_apart == 0 {
-        apart_cost(range.0, 0);
-        pack(&ones, &order, &shared)
-    } else {
-        let strict = pack(&ones, &order, &apart);
-        let loose = pack(&ones, &order, &shared);
-        let cost = held_by(&strict.0).saturating_sub(held_by(&loose.0));
-        if apart_cost(range.0, cost) {
-            strict
-        } else {
-            tracing::debug!(
-                "alias pool: {:#x}: keeping {kept_apart} neighbour pairs apart would take {} MB more; shared",
-                range.0,
-                cost >> 20,
-            );
-            loose
-        }
-    };
+    let (placed, offsets) = pack(&ones, &order, &peers);
 
     let flags: [D3D12_HEAP_FLAGS; 3] = if one_heap {
         [D3D12_HEAP_FLAG_NONE; 3]

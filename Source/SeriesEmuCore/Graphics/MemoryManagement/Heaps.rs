@@ -42,6 +42,9 @@ fn heap_size_for(kind: Kind, len: u64) -> u64 {
     grown(kind, base).max(len)
 }
 
+/// The driver refused a heap made without clearing; heaps are cleared from then on.
+static NOT_ZEROED_REFUSED: AtomicBool = AtomicBool::new(false);
+
 /// `base` doubled once for each heap of this kind made within [`GROW_WITHIN_US`] of the
 /// last, up to [`MOST_GROWTH`] times; back to `base` after [`SHRINK_AFTER_US`] without one.
 /// Called once per heap made.
@@ -185,71 +188,9 @@ fn take(device: &ID3D12Device, kind: Kind, len: u64) -> Option<(ID3D12Heap, usiz
         }
     }
 
-    // A heap made ahead (cleared on the ahead thread) when one is ready and large enough;
-    // else one made here.
-    let ready = {
-        let mut ready = ready();
-        match ready[kind as usize].take() {
-            Some((heap, size)) if size >= len => Some((heap, size)),
-            other => {
-                ready[kind as usize] = other;
-                None
-            }
-        }
-    };
-    let (heap, heap_size) = match ready {
-        Some(found) => {
-            COUNT_AHEAD_TAKEN.fetch_add(1, Ordering::Relaxed);
-            found
-        }
-        None => {
-            let size = heap_size_for(kind, len);
-            let Some(heap) = make_heap(device, kind, size) else {
-                let mut pools = pools();
-                let pool = &mut pools[kind as usize];
-                if !pool.refused {
-                    pool.refused = true;
-                    tracing::warn!(
-                        kind = kind as usize,
-                        "no heap for placed buffers: buffers of this kind are committed from now on"
-                    );
-                }
-                return None;
-            };
-            (heap, size)
-        }
-    };
-    make_ahead(device, kind);
-    let mut free = BTreeMap::new();
-    if heap_size > len {
-        free.insert(len, heap_size - len);
-    }
-    let made = Heap {
-        heap: heap.clone(),
-        size: heap_size,
-        free,
-        free_bytes: heap_size - len,
-        empty_since: None,
-    };
-    let mut pools = pools();
-    let pool = &mut pools[kind as usize];
-    let number = match pool.heaps.iter().position(Option::is_none) {
-        Some(i) => {
-            pool.heaps[i] = Some(made);
-            i
-        }
-        None => {
-            pool.heaps.push(Some(made));
-            pool.heaps.len() - 1
-        }
-    };
-    Some((heap, number, 0))
-}
-
-/// Makes (and the driver clears) a heap of placed buffers of `size` bytes.
-fn make_heap(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap> {
+    let heap_size = heap_size_for(kind, len);
     let desc = D3D12_HEAP_DESC {
-        SizeInBytes: size,
+        SizeInBytes: heap_size,
         Properties: match kind {
             Kind::Card => D3D12_HEAP_PROPERTIES {
                 Type: D3D12_HEAP_TYPE_DEFAULT,
@@ -274,11 +215,39 @@ fn make_heap(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap>
         Flags: D3D12_HEAP_FLAG_ALLOW_ONLY_BUFFERS,
     };
     let mut heap: Option<ID3D12Heap> = None;
-    // SAFETY: valid heap description on live device.
-    let made = unsafe { device.CreateHeap(&desc, &mut heap) };
-    let heap = made.ok().and(heap)?;
-    crate::Graphics::Made::at("heap of placed buffers", size);
-    crate::Graphics::HostMemory::heap_of_pieces(kind.place(), size);
+    // A card heap is made without clearing it first (the console does not clear its memory
+    // either), which makes the driver call much shorter. A driver that refuses the flag is asked again without it.
+    let mut made = Err(windows::core::Error::empty());
+    if kind == Kind::Card && !NOT_ZEROED_REFUSED.load(Ordering::Relaxed) {
+        let fast = D3D12_HEAP_DESC {
+            Flags: desc.Flags | D3D12_HEAP_FLAG_CREATE_NOT_ZEROED,
+            ..desc
+        };
+        // SAFETY: valid heap description on live device.
+        made = unsafe { device.CreateHeap(&fast, &mut heap) };
+        if made.is_err() {
+            NOT_ZEROED_REFUSED.store(true, Ordering::Relaxed);
+            heap = None;
+        }
+    }
+    if made.is_err() {
+        // SAFETY: valid heap description on live device.
+        made = unsafe { device.CreateHeap(&desc, &mut heap) };
+    }
+    let Some(heap) = made.ok().and(heap) else {
+        let mut pools = pools();
+        let pool = &mut pools[kind as usize];
+        if !pool.refused {
+            pool.refused = true;
+            tracing::warn!(
+                kind = kind as usize,
+                "no heap for placed buffers: buffers of this kind are committed from now on"
+            );
+        }
+        return None;
+    };
+    crate::Graphics::Made::at("heap of placed buffers", heap_size);
+    crate::Graphics::HostMemory::heap_of_pieces(kind.place(), heap_size);
     crate::Graphics::Residency::set_heap(
         device,
         &heap,
@@ -289,70 +258,30 @@ fn make_heap(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap>
         },
     );
     crate::Graphics::Host::name(&heap, || "a heap of placed buffers".into());
-    Some(heap)
-}
-
-/// One heap of each kind made ahead of need, with its size.
-static READY: Mutex<[Option<(ID3D12Heap, u64)>; 4]> = Mutex::new([None, None, None, None]);
-/// A heap of this kind is being made ahead.
-static MAKING_AHEAD: [AtomicBool; 4] = [const { AtomicBool::new(false) }; 4];
-/// Heaps taken ready-made.
-static COUNT_AHEAD_TAKEN: AtomicU64 = AtomicU64::new(0);
-
-#[inline(always)]
-fn ready() -> std::sync::MutexGuard<'static, [Option<(ID3D12Heap, u64)>; 4]> {
-    READY.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Has the next heap of this kind made on the ahead thread, so the thread that needs it
-/// takes it ready (made and cleared) instead of waiting on the driver. Not while memory is
-/// short: then heaps are made only when needed.
-fn make_ahead(device: &ID3D12Device, kind: Kind) {
-    use std::sync::OnceLock;
-    use std::sync::mpsc::{Sender, channel};
-    let k = kind as usize;
-    if ready()[k].is_some() {
-        return;
+    let mut free = BTreeMap::new();
+    if heap_size > len {
+        free.insert(len, heap_size - len);
     }
-    let short = if kind == Kind::Card {
-        crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target())
-    } else {
-        low_physical_ram()
+    let made = Heap {
+        heap: heap.clone(),
+        size: heap_size,
+        free,
+        free_bytes: heap_size - len,
+        empty_since: None,
     };
-    if short || MAKING_AHEAD[k].swap(true, Ordering::AcqRel) {
-        return;
-    }
-    static TO: OnceLock<Option<Mutex<Sender<(ID3D12Device, Kind)>>>> = OnceLock::new();
-    let to = TO.get_or_init(|| {
-        let (tx, rx) = channel::<(ID3D12Device, Kind)>();
-        std::thread::Builder::new()
-            .name("heap ahead".into())
-            .spawn(move || {
-                for (device, kind) in rx {
-                    let size = heap_size_for(kind, 0);
-                    if let Some(heap) = make_heap(&device, kind, size) {
-                        let mut ready = ready();
-                        let slot = &mut ready[kind as usize];
-                        if slot.is_none() {
-                            *slot = Some((heap, size));
-                        } else {
-                            drop(ready);
-                            crate::Graphics::HostMemory::heap_of_pieces_gone(kind.place(), size);
-                            drop_later(heap);
-                        }
-                    }
-                    MAKING_AHEAD[kind as usize].store(false, Ordering::Release);
-                }
-            })
-            .ok()
-            .map(|_| Mutex::new(tx))
-    });
-    let sent = to
-        .as_ref()
-        .is_some_and(|tx| tx.lock().unwrap_or_else(|e| e.into_inner()).send((device.clone(), kind)).is_ok());
-    if !sent {
-        MAKING_AHEAD[k].store(false, Ordering::Release);
-    }
+    let mut pools = pools();
+    let pool = &mut pools[kind as usize];
+    let number = match pool.heaps.iter().position(Option::is_none) {
+        Some(i) => {
+            pool.heaps[i] = Some(made);
+            i
+        }
+        None => {
+            pool.heaps.push(Some(made));
+            pool.heaps.len() - 1
+        }
+    };
+    Some((heap, number, 0))
 }
 
 #[inline]
