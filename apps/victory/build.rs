@@ -24,9 +24,23 @@ fn main() {
         "SeriesEmu needs 64-bit MSVC Windows"
     );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    // OUT_DIR is <target>/<triple?>/<profile>/build/<package>/out. Building
+    // another Cargo workspace inside it exceeds MAX_PATH in common XSEmu
+    // installation folders. Keep the original engine next to that outer
+    // target instead, and share it between the release build and tests.
+    let profile = out.ancestors().nth(3).expect("unexpected Cargo OUT_DIR");
+    let mut target_root = profile.parent().expect("Cargo target folder is missing");
+    if target_root
+        .file_name()
+        .is_some_and(|name| name == "x86_64-pc-windows-msvc")
+    {
+        target_root = target_root
+            .parent()
+            .expect("Cargo target folder is missing");
+    }
     let target = env::var_os("SERIESEMUXS_ENGINE_TARGET_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| out.join("engine-target"));
+        .unwrap_or_else(|| target_root.join("seriesemu"));
     // Match the original build.ps1. The separate Source workspace and its own
     // unchanged lockfile keep the engine independent of adapter dependencies.
     let mut flags = env::var("CARGO_ENCODED_RUSTFLAGS").unwrap_or_default();
@@ -74,7 +88,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         path
     } else {
-        let path = out.join("SeriesEmu-v1.0-release.zip");
+        let path = target.join("SeriesEmu-v1.0-release.zip");
         if !path.is_file() {
             let temp = path.with_extension("zip.download");
             let mut response = ureq::get(RELEASE_URL)
