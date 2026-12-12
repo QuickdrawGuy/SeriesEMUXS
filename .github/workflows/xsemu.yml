@@ -1,0 +1,30 @@
+name: XSEmu Windows build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify original source and settings are preserved
+        run: python scripts/verify-preservation.py
+      - name: Build using XSEmu's exact command
+        run: cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target -p victory --bin victory
+      - name: Test settings, paths, packaging, and process lifetime
+        run: cargo test --locked -p victory --lib -- --test-threads=1
+      - name: Check original codecs against their upstream baseline
+        run: python scripts/check-codec-baseline.py
+      - name: Run the packaged original executable and verify its companion files
+        run: ./scripts/smoke-windows.ps1 -Runner ./target/x86_64-pc-windows-msvc/release/victory.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SeriesEMUXS-Windows
+          path: target/x86_64-pc-windows-msvc/release/victory.exe
