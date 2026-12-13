@@ -332,6 +332,23 @@ impl LauncherApp {
         ) {
             self.cfg.reflex = v;
         }
+        let up = self.cfg.upscaler();
+        let sharp_note = match up {
+            UP_DLSS => "Sharpens the upscaled picture (NVIDIA Image Scaling). Higher values show edges.",
+            UP_FSR => "Sharpens the upscaled picture (FSR's own). Higher values show edges.",
+            _ => "Sharpens the picture. Higher values show edges.",
+        };
+        if let Some(v) = self.cycle(
+            ui,
+            slot,
+            "Sharpening",
+            sharp_note,
+            true,
+            self.cfg.sharpening,
+            &[(0, "Off"), (2, "0.2"), (3, "0.3"), (5, "0.5"), (7, "0.7"), (10, "1.0")],
+        ) {
+            self.cfg.sharpening = v;
+        }
     }
 
     pub(in crate::Launcher) fn graphics_page(&mut self, ui: &mut egui::Ui, slot: &mut usize) {

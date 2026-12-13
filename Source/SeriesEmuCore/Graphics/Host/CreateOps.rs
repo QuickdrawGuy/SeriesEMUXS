@@ -222,6 +222,11 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
             text.push_str(&format!("; device removed: {e}"));
+            // Where the card stopped (breadcrumbs, a page fault), for every path that ends
+            // here with the device gone, unless the caller already added it.
+            if !text.contains("breadcrumbs") && !text.contains("device-removed data") {
+                text.push_str(&host.removal_data(&[]));
+            }
             log_removal_context();
         }
         match host.log_messages() {

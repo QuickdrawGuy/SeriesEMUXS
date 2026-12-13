@@ -74,6 +74,8 @@ pub(crate) struct LaunchConfig {
     pub(in crate::Launcher) fps_cap: u32,
     /// NVIDIA Reflex on (default) or off. Frame generation keeps it on.
     pub(in crate::Launcher) reflex: bool,
+    /// Sharpening of the upscaled picture in tenths: 0 off, up to 10.
+    pub(in crate::Launcher) sharpening: u32,
 }
 
 impl Default for LaunchConfig {
@@ -91,6 +93,7 @@ impl Default for LaunchConfig {
             graphics_profile: 2,
             fps_cap: 0,
             reflex: true,
+            sharpening: 3,
         }
     }
 }
@@ -345,12 +348,13 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
             _ => "0.50".to_owned(),
         };
         add(LaunchOption::UpscalerScale, scale);
-        // Each mode its own model: the first-generation transformer (K) where
-        // the render is large (DLAA, Quality, Balanced), the second (M) for
-        // Performance and its Ultra Performance one (L) where it is smallest:
-        // K at half size and below smears what moves.
+        // Each mode its own model: the first-generation transformer (K) for DLAA
+        // and Balanced, the second (M) for Quality and Performance, and its Ultra
+        // Performance one (L) where the render is smallest. K at Quality left a
+        // dark smear behind moving characters, and at half size and below it
+        // smears what moves.
         let preset = match dlss {
-            "performance" => "m",
+            "quality" | "performance" => "m",
             "ultraperformance" => "l",
             _ => "k",
         };
@@ -413,6 +417,7 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
         if matches!(cfg.fps_cap, 30 | 60) { cfg.fps_cap } else { 0 }.to_string(),
     );
     add(LaunchOption::Reflex, if cfg.reflex { "1" } else { "0" }.into());
+    add(LaunchOption::Sharpening, format!("{:.1}", cfg.sharpening.min(10) as f32 / 10.0));
     add(
         LaunchOption::MouseSensitivity,
         format!("{:.2}", cfg.mouse_sens.clamp(0.2, 3.0)),

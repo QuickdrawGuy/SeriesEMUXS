@@ -1,6 +1,7 @@
 use super::*;
 
 pub const PAGE: usize = 64 << 10;
+const PAGE_SHIFT: u32 = 16;
 
 pub(in crate::Graphics::MemoryManagement::Pager) const SLOT: usize = 4 << 10;
 
@@ -30,18 +31,23 @@ pub(in crate::Graphics::MemoryManagement::Pager) static ASKED: AtomicU64 = Atomi
 
 pub(in crate::Graphics::MemoryManagement::Pager) static IN_FLIGHT: OnceLock<fn(usize, usize) -> bool> = OnceLock::new();
 
-pub(in crate::Graphics::MemoryManagement::Pager) static ARENA: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+pub(in crate::Graphics::MemoryManagement::Pager) static ARENA: [AtomicUsize; 2] =
+    [AtomicUsize::new(0), AtomicUsize::new(0)];
 
 pub(in crate::Graphics::MemoryManagement::Pager) static RESERVED: AtomicUsize = AtomicUsize::new(0);
 
+#[inline(always)]
 pub(crate) fn meets_window(at: u64, len: u64) -> bool {
-    let (base, size) = (ARENA[0].load(Relaxed) as u64, RESERVED.load(Relaxed) as u64);
-    size != 0 && at < base + size && base < at.saturating_add(len.max(1))
+    let base = ARENA[0].load(Relaxed) as u64;
+    let size = RESERVED.load(Relaxed) as u64;
+    size != 0 && at < base.saturating_add(size) && base < at.saturating_add(len.max(1))
 }
 
+#[inline(always)]
 pub(crate) fn in_arena(at: usize, len: usize) -> bool {
-    let (base, size) = (ARENA[0].load(Relaxed), ARENA[1].load(Relaxed));
-    size != 0 && at >= base && at.checked_add(len).is_some_and(|end| end <= base + size)
+    let base = ARENA[0].load(Relaxed);
+    let size = ARENA[1].load(Relaxed);
+    size != 0 && at >= base && len <= size && (at - base) <= (size - len)
 }
 
 pub fn install(title: Title, in_flight: fn(usize, usize) -> bool, budget: Option<u64>) {
@@ -65,10 +71,13 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn frame_generation_on() -> boo
     if crate::Graphics::DlssFrameGen::asked() > 0 {
         return true;
     }
-    crate::System::LaunchOptions::Var(crate::System::LaunchOptions::LaunchOption::FrameGeneration).is_ok_and(|v| {
-        let v = v.trim().to_ascii_lowercase();
-        v.starts_with(|c: char| c.is_ascii_digit() && c != '0' && c != '1')
-    })
+    crate::System::LaunchOptions::Var(crate::System::LaunchOptions::LaunchOption::FrameGeneration)
+        .is_ok_and(|v| {
+            let v = v.trim();
+            v.as_bytes()
+                .first()
+                .is_some_and(|&b| b.is_ascii_digit() && b != b'0' && b != b'1')
+        })
 }
 
 /// stream auto (on by default, `0` off): with no `--stream-budget`,
@@ -78,7 +87,11 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn frame_generation_on() -> boo
 /// and back every few frames. Of the card's memory: 2/5 with frame
 /// generation, 12/25 without on a card of 7 GB and up, 1/3 below (1/4 with
 /// frame generation). Only ever lowers the title's own budget.
-pub(in crate::Graphics::MemoryManagement::Pager) fn auto_budget(card: u64, frame_gen: bool) -> u64 {
+#[inline]
+pub(in crate::Graphics::MemoryManagement::Pager) const fn auto_budget(
+    card: u64,
+    frame_gen: bool,
+) -> u64 {
     const SMALL_CARD: u64 = 10 << 30;
     const EIGHT_GB_CLASS: u64 = 7 << 30;
     if card == 0 || card >= SMALL_CARD {
@@ -96,7 +109,7 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn auto_budget(card: u64, frame
 pub(in crate::Graphics::MemoryManagement::Pager) fn lower_budget() {
     let mut asked = ASKED.load(Relaxed) & !0xFFFF;
     let mut why = "--stream-budget";
-    if asked == 0 && Err::<String, std::env::VarError>(std::env::VarError::NotPresent).map_or(true, |v| v.trim() != "0") {
+    if asked == 0 {
         let card = card_bytes();
         let frame_gen = frame_generation_on();
         asked = auto_budget(card, frame_gen);
@@ -128,8 +141,7 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn lower_budget() {
     let mut categories = [[0u64; 2]; CATEGORIES];
     for (i, c) in categories.iter_mut().enumerate() {
         let at = (t.categories + i * 8) as *mut u64;
-        // SAFETY: app ten budgets, eight bytes each, in its mapped
-
+        // SAFETY: app ten budgets, eight bytes each, in its mapped image.
         unsafe {
             c[0] = at.read_volatile();
             c[1] = ((u128::from(c[0]) * u128::from(asked) / u128::from(own)) as u64) & !0xFFFF;
@@ -155,15 +167,16 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn lower_budget() {
 }
 
 pub fn open(base: usize, len: usize) {
-    let pages = (len / PAGE) as u32;
+    let pages = (len >> PAGE_SHIFT) as u32;
+    let arena_len = (pages as usize) << PAGE_SHIFT;
     RESERVED.store(len, Relaxed);
     ARENA[0].store(base, Relaxed);
-    ARENA[1].store(pages as usize * PAGE, Relaxed);
+    ARENA[1].store(arena_len, Relaxed);
     *state() = Some(State::new(base, pages));
     lower_budget();
     tracing::debug!(
         base = format_args!("{base:#x}"),
-        len = format_args!("{:#x}", pages as usize * PAGE),
+        len = format_args!("{arena_len:#x}"),
         "streamed memory: runtime allocator serves the pager's hand-outs from this arena (both of the pager's \
          windows)"
     );
@@ -171,6 +184,8 @@ pub fn open(base: usize, len: usize) {
     crate::Graphics::RayTracing::window_opened(base as u64, len as u64);
 }
 
+#[cold]
+#[inline(never)]
 pub fn not_reserved(len: usize) {
     tracing::error!(
         len = format_args!("{len:#x}"),
@@ -178,15 +193,19 @@ pub fn not_reserved(len: usize) {
     );
 }
 
+#[inline(always)]
 pub(in crate::Graphics::MemoryManagement::Pager) fn title() -> &'static Title {
     TITLE
         .get()
         .expect("the allocator is installed before the title runs")
 }
 
-pub(in crate::Graphics::MemoryManagement::Pager) struct Locked(pub(in crate::Graphics::MemoryManagement::Pager) &'static Title);
+pub(in crate::Graphics::MemoryManagement::Pager) struct Locked(
+    pub(in crate::Graphics::MemoryManagement::Pager) &'static Title,
+);
 
 impl Locked {
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn take() -> Locked {
         let t = title();
         // SAFETY: app lock function on its lock, as its pager calls it.
@@ -197,6 +216,7 @@ impl Locked {
 }
 
 impl Drop for Locked {
+    #[inline(always)]
     fn drop(&mut self) {
         // SAFETY: as above.
         let unlock: extern "system" fn(usize) = unsafe { std::mem::transmute(self.0.unlock_fn) };
@@ -205,23 +225,31 @@ impl Drop for Locked {
 }
 
 impl Locked {
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn used(&self) -> u64 {
-        // SAFETY: app counter, eight bytes in its image; written
-
+        // SAFETY: app counter, eight bytes in its image.
         unsafe { (self.0.used as *const u64).read_volatile() }
     }
+
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn set_used(&self, v: u64) {
         // SAFETY: as above.
         unsafe { (self.0.used as *mut u64).write_volatile(v) }
     }
+
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn budget(&self) -> u64 {
         // SAFETY: as above.
         unsafe { (self.0.budget as *const u64).read_volatile() }
     }
+
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn starve(&self) {
         // SAFETY: app flag, a byte in its image.
         unsafe { (self.0.starved as *mut u8).write_volatile(1) }
     }
+
+    #[inline(always)]
     pub(in crate::Graphics::MemoryManagement::Pager) fn peak(&self) {
         let used = self.used();
         // SAFETY: app peak, eight bytes in its image.
@@ -237,7 +265,6 @@ impl Locked {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::Graphics::MemoryManagement::Pager) enum Kind {
     Cpu,
-
     Gpu,
 }
 
@@ -245,7 +272,6 @@ pub(in crate::Graphics::MemoryManagement::Pager) enum Kind {
 pub(in crate::Graphics::MemoryManagement::Pager) struct Block {
     pub(in crate::Graphics::MemoryManagement::Pager) order: u8,
     pub(in crate::Graphics::MemoryManagement::Pager) kind: Kind,
-
     pub(in crate::Graphics::MemoryManagement::Pager) committed: u32,
 }
 
@@ -255,79 +281,149 @@ pub(in crate::Graphics::MemoryManagement::Pager) struct Small {
     pub(in crate::Graphics::MemoryManagement::Pager) used: u16,
 }
 
+#[inline]
 pub(in crate::Graphics::MemoryManagement::Pager) fn longest_free(used: u16) -> (u32, u32) {
-    let (mut best, mut at, mut run) = ((0, 0), 0, 0);
-    for slot in 0..16 {
-        if used >> slot & 1 == 0 {
-            if run == 0 {
-                at = slot;
-            }
-            run += 1;
-            if run > best.1 {
-                best = (at, run);
-            }
-        } else {
-            run = 0;
+    if used == 0 {
+        return (0, 16);
+    }
+    if used == u16::MAX {
+        return (0, 0);
+    }
+    let mut free = !used;
+    let mut best = (0u32, 0u32);
+    while free != 0 {
+        let at = free.trailing_zeros();
+        let run = (free >> at).trailing_ones();
+        if run > best.1 {
+            best = (at, run);
         }
+        if at + run >= 16 {
+            break;
+        }
+        free &= !((((1u32 << run) - 1) << at) as u16);
     }
     best
 }
 
+#[inline]
 pub(in crate::Graphics::MemoryManagement::Pager) fn first_fit(used: u16, n: u32) -> Option<u32> {
-    let mask = ((1u32 << n) - 1) as u16;
-    (0..=16 - n).find(|&slot| used & (mask << slot) == 0)
+    if n == 0 {
+        return Some(0);
+    }
+    if n > 16 || used == u16::MAX {
+        return None;
+    }
+    let mut free = !used;
+    if n == 1 {
+        return Some(free.trailing_zeros());
+    }
+    while free != 0 {
+        let at = free.trailing_zeros();
+        let run = (free >> at).trailing_ones();
+        if run >= n {
+            return Some(at);
+        }
+        if at + run >= 16 {
+            break;
+        }
+        free &= !((((1u32 << run) - 1) << at) as u16);
+    }
+    None
 }
 
 pub(in crate::Graphics::MemoryManagement::Pager) struct Buddy {
-    pub(in crate::Graphics::MemoryManagement::Pager) free: Vec<BTreeSet<u32>>,
+    pub(in crate::Graphics::MemoryManagement::Pager) free: [BTreeSet<u32>; MAX_ORDER + 1],
+    non_empty: u32,
 }
 
 impl Buddy {
     pub(in crate::Graphics::MemoryManagement::Pager) fn new(pages: u32) -> Buddy {
-        let mut free = vec![BTreeSet::new(); MAX_ORDER + 1];
+        let mut free = [const { BTreeSet::new() }; MAX_ORDER + 1];
+        let mut non_empty = 0u32;
         let mut at = 0u32;
         while at < pages {
-            let order = (0..=MAX_ORDER as u32)
-                .rev()
-                .find(|&k| at % (1 << k) == 0 && at as u64 + (1u64 << k) <= pages as u64)
-                .unwrap_or(0);
-            free[order as usize].insert(at);
-            at += 1 << order;
+            let max_align = if at == 0 {
+                MAX_ORDER as u32
+            } else {
+                at.trailing_zeros().min(MAX_ORDER as u32)
+            };
+            let max_size = (pages - at).ilog2().min(MAX_ORDER as u32);
+            let order = max_align.min(max_size) as usize;
+            free[order].insert(at);
+            non_empty |= 1u32 << order;
+            at += 1u32 << order;
         }
-        Buddy { free }
+        Buddy { free, non_empty }
     }
 
+    #[inline]
     pub(in crate::Graphics::MemoryManagement::Pager) fn take(&mut self, order: usize) -> Option<u32> {
-        let (mut k, at) = (order..=MAX_ORDER)
-            .filter_map(|k| Some((k, *self.free[k].first()?)))
-            .min_by_key(|&(_, at)| at)?;
-        self.free[k].remove(&at);
+        let mut mask = self.non_empty & (!0u32 << order);
+        if mask == 0 {
+            return None;
+        }
+        let mut best_k = 0usize;
+        let mut best_at = u32::MAX;
+        while mask != 0 {
+            let k = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            if let Some(&at) = self.free[k].first()
+                && at < best_at
+            {
+                best_at = at;
+                best_k = k;
+            }
+        }
+        if best_at == u32::MAX {
+            return None;
+        }
+        self.free[best_k].pop_first();
+        if self.free[best_k].is_empty() {
+            self.non_empty &= !(1u32 << best_k);
+        }
+        let mut k = best_k;
         while k > order {
             k -= 1;
-            self.free[k].insert(at + (1 << k));
+            self.free[k].insert(best_at + (1u32 << k));
+            self.non_empty |= 1u32 << k;
         }
-        Some(at)
+        Some(best_at)
     }
 
-    pub(in crate::Graphics::MemoryManagement::Pager) fn give(&mut self, mut at: u32, mut order: usize) {
+    #[inline]
+    pub(in crate::Graphics::MemoryManagement::Pager) fn give(
+        &mut self,
+        mut at: u32,
+        mut order: usize,
+    ) {
         while order < MAX_ORDER {
-            let buddy = at ^ (1 << order);
+            if (self.non_empty & (1u32 << order)) == 0 {
+                break;
+            }
+            let buddy = at ^ (1u32 << order);
             if !self.free[order].remove(&buddy) {
                 break;
+            }
+            if self.free[order].is_empty() {
+                self.non_empty &= !(1u32 << order);
             }
             at = at.min(buddy);
             order += 1;
         }
         self.free[order].insert(at);
+        self.non_empty |= 1u32 << order;
     }
 }
 
-pub(in crate::Graphics::MemoryManagement::Pager) fn order_for(bytes: u64) -> usize {
-    let pages = bytes.div_ceil(PAGE as u64).max(1);
+#[inline(always)]
+pub(in crate::Graphics::MemoryManagement::Pager) const fn order_for(bytes: u64) -> usize {
+    let pages = (bytes.saturating_add(PAGE as u64 - 1)) >> PAGE_SHIFT;
+    let pages = if pages == 0 { 1 } else { pages };
     pages.next_power_of_two().trailing_zeros() as usize
 }
 
-pub(in crate::Graphics::MemoryManagement::Pager) fn round64k(bytes: u64) -> u64 {
+#[inline(always)]
+pub(in crate::Graphics::MemoryManagement::Pager) const fn round64k(bytes: u64) -> u64 {
     bytes.wrapping_add(0xFFFF) & !0xFFFF
 }
 
@@ -346,8 +442,11 @@ pub(in crate::Graphics::MemoryManagement::Pager) struct State {
     pub(in crate::Graphics::MemoryManagement::Pager) counted: u64,
 }
 
-pub(in crate::Graphics::MemoryManagement::Pager) static STATE: Mutex<Option<State>> = Mutex::new(None);
+pub(in crate::Graphics::MemoryManagement::Pager) static STATE: Mutex<Option<State>> =
+    Mutex::new(None);
 
-pub(in crate::Graphics::MemoryManagement::Pager) fn state() -> std::sync::MutexGuard<'static, Option<State>> {
+#[inline(always)]
+pub(in crate::Graphics::MemoryManagement::Pager) fn state()
+-> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }

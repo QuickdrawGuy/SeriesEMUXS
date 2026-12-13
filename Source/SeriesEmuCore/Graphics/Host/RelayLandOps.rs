@@ -473,6 +473,12 @@ impl Host {
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
         if unmaps {
             self.graphics_send(crate::Graphics::Queues::SEND_TILES, |_| false);
+            // AMD: tiles leave only after every copy sent before them has finished. A copy
+            // still writing into a tile as it is unmapped is a page fault, and the AMD driver
+            // removes the device for it.
+            if self.is_amd() {
+                self.behind_copies(crate::Graphics::Queues::GRAPHICS);
+            }
         } else {
             self.sends_made.store(true, Ordering::Relaxed);
         }

@@ -321,7 +321,12 @@ pub(in crate::ShaderIr::Emit) fn translate_built(
     p: &IrCore::Program,
 ) -> Result<HostShader, ShaderError> {
     FELL_BACK.with(|f| f.set(None));
+    let program = ByHash::hash(c);
+    let _own_views = AmdOwnViews::enter(program);
     if native.stage != HwStage::Ps {
+        return Structure::without_live_quads(|| translate_structured(c, native, p));
+    }
+    if amd_kill_alone(program) && !Structure::live_quad_sources(p).is_empty() {
         return Structure::without_live_quads(|| translate_structured(c, native, p));
     }
     match translate_structured(c, native, p) {
@@ -330,6 +335,53 @@ pub(in crate::ShaderIr::Emit) fn translate_built(
             Structure::without_live_quads(|| translate_structured(c, native, p))
         }
         r => r,
+    }
+}
+
+/// Pixel programs AMD's driver loses the device on when a killed lane stays with its quad
+/// (the quad's live bits read across its lanes, then the dead quads leave): the device is
+/// removed seconds into the world. On an AMD card these are translated with each killed
+/// lane leaving at its own kill. Only these: the same form for every pixel program makes
+/// the AMD driver compile for hours. Sorted, searched.
+const AMD_KILL_ALONE: [u64; 5] = [
+    0x35df_f737_5942_8365,
+    0x43fc_2af1_f709_20f1,
+    0x59b1_ba49_4f18_c894,
+    0xb375_6505_5f2f_7d3b,
+    0xc10e_7d95_d826_6d2a,
+];
+
+fn amd_kill_alone(program: u64) -> bool {
+    host_is_amd() && AMD_KILL_ALONE.binary_search(&program).is_ok()
+}
+
+/// Compute programs whose lanes hold different heap indices without saying so: on an
+/// RX 6000 card one lane's index was used for all and the wave read the wrong kind of view
+/// (the first cutscene and damage effects). Every index of theirs is marked per lane there.
+const RDNA2_OWN_VIEWS: [u64; 1] = [0x3e28_ebd6_128b_d351];
+
+thread_local! {
+    static OWN_VIEWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The program being translated has every heap index marked per lane (see [`RDNA2_OWN_VIEWS`]).
+pub(in crate::ShaderIr::Emit) fn amd_all_lanes_own_views() -> bool {
+    OWN_VIEWS.get()
+}
+
+struct AmdOwnViews(bool);
+
+impl AmdOwnViews {
+    fn enter(program: u64) -> Self {
+        let device = crate::Graphics::Device::adapter_device_id();
+        let rdna2 = host_is_amd() && (0x73A0..=0x743F).contains(&device);
+        Self(OWN_VIEWS.replace(rdna2 && RDNA2_OWN_VIEWS.contains(&program)))
+    }
+}
+
+impl Drop for AmdOwnViews {
+    fn drop(&mut self) {
+        OWN_VIEWS.set(self.0);
     }
 }
 

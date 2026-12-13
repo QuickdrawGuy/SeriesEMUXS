@@ -53,6 +53,9 @@ struct Member {
     end: usize,
     desc: D3D12_RESOURCE_DESC,
     casts: Box<[u32]>,
+    /// The member has its place in a layout's heap, which it holds for as long as it
+    /// lives: a later layout of its range leaves it out ([`lay_out`]).
+    placed: AtomicBool,
 }
 
 struct Place {
@@ -126,6 +129,7 @@ pub(crate) fn member(
                 end,
                 desc,
                 casts,
+                placed: AtomicBool::new(false),
             },
         );
         MEMBER_COUNT.store(state.members.len(), Ordering::Release);
@@ -278,7 +282,9 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
             .iter()
             .find(|l| l.range == range && l.placement == placement)
         {
-            return lookup_in_layout(layout, address, desc);
+            let found = lookup_in_layout(layout, address, desc);
+            mark_placed(state, address, found.is_some());
+            return found;
         }
     }
 
@@ -328,10 +334,20 @@ fn place(address: usize, desc: &D3D12_RESOURCE_DESC) -> Option<(ID3D12Heap, u64)
                 }
             }
         };
-        lookup_in_layout(&state.layouts[layout_idx], address, desc)
+        let found = lookup_in_layout(&state.layouts[layout_idx], address, desc);
+        mark_placed(state, address, found.is_some());
+        found
     };
     drop(retired_layouts);
     result
+}
+
+/// Notes that the member at `address` took its place in a layout's heap.
+#[inline]
+fn mark_placed(state: &State, address: usize, found: bool) {
+    if found && let Some(m) = state.members.get(&address) {
+        m.placed.store(true, Ordering::Relaxed);
+    }
 }
 
 enum Why {
@@ -477,6 +493,12 @@ fn lay_out(
 
     for (&address, m) in members.range(range.0..range.1) {
         range_member_count += 1;
+        // A member already placed lives on in the older layout's heap, which it holds until
+        // it is gone: room for it here would be card memory nobody ever uses (each new
+        // placement of the title's pages laid the whole range out again, twice over).
+        if m.placed.load(Ordering::Relaxed) {
+            continue;
+        }
 
         let base_page = address & !(PAGE - 1);
         page_cursor += pages[page_cursor..].partition_point(|p| p.0 < base_page);
@@ -564,13 +586,18 @@ fn lay_out(
     // other the title still used (coloured lines at edges and the water's edge, blotches in
     // reflections on paint, glass and floors); neighbours that only touch at a page edge
     // share no bytes and are placed side by side.
-  let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
+   let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
     for (&(later, earlier), &common) in &pair_common {
         let (a, b) = (&ones[later], &ones[earlier]);
         let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
             && b.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER;
-        let full_alias = common > 0 && common >= a.mapped.min(b.mapped);
-        if buffers || same(&a.desc, &b.desc) || full_alias {
+        let textures = a.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
+            && b.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER;
+        let min_mapped = a.mapped.min(b.mapped);
+        // Allow full or majority temporal overlap between textures (RT/DS + UAV),
+        // blocking small partial overlaps that corrupt swizzled reflection buffers.
+        let safe_alias = textures && common > 0 && common * 2 >= min_mapped && min_mapped >= (256 << 10);
+        if buffers || same(&a.desc, &b.desc) || safe_alias {
             peers[later].push((earlier, u64::MAX));
         }
     }

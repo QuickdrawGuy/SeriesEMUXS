@@ -11,6 +11,24 @@ pub fn heap_handle(
     ) -> V {
         let limit = VIEW_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
 
+        // AMD, pixel programs: an index the program keeps the same for the whole wave is
+        // taken from one lane before the handle is made. Left per lane, AMD's driver can
+        // build the view address from lanes a kill has left (inside a quad's divergent
+        // code), and the card faults inside the view heap: "device hung" a few seconds
+        // into the world. Uniform by the rules, so the value is unchanged.
+        let nonuniform = nonuniform || super::super::amd_all_lanes_own_views();
+        let index = if self.pixel
+            && !nonuniform
+            && !matches!(index, V::Const(_))
+            && crate::ShaderIr::Emit::host_is_amd()
+        {
+            self.flags |= Flags::WAVE_OPS;
+            let i32t = self.t.i32;
+            self.op(block, "waveReadLaneFirst.i32", Attr::NoUnwind, i32t, 118, &[index])
+        } else {
+            index
+        };
+
         // On AMD a non-uniform handle's index is worked out on its own: the optimiser merges
         // equal calls, and a non-uniform handle sharing its index with a uniform one made
         // AMD's shader compiler read a null pointer (a crash in amdxc64.dll). The operands of

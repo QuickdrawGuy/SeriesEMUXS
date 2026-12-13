@@ -344,8 +344,20 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn worker_count() -> usize {
             low_ram = is_low_ram_host(),
             "host pipeline workers: started"
         );
-        workers
+        amd_compile_cap(workers)
     })
+}
+
+/// AMD's shader compiler (amdxc64) has crashed with many pipelines made at once: at most
+/// this many at a time on an AMD card.
+const AMD_MOST_WORKERS: usize = 8;
+
+fn amd_compile_cap(workers: usize) -> usize {
+    if crate::Graphics::Device::adapter_vendor_id() == 0x1002 && workers > AMD_MOST_WORKERS {
+        tracing::info!(requested_workers = workers, workers = AMD_MOST_WORKERS, "host pipeline workers: AMD card, capped");
+        return AMD_MOST_WORKERS;
+    }
+    workers
 }
 
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn preload_worker_count() -> usize {
@@ -379,7 +391,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn preload_worker_count() -> 
         low_ram,
         "offline preload workers: configured"
     );
-    workers
+    amd_compile_cap(workers)
 }
 
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn explicit_worker_priority() -> Option<i32> {
@@ -588,6 +600,18 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) const WATER_LIGHT: [&str; 2] 
 
 pub(in crate::Graphics::Pipelines::Pipeline::Make) const HEAT_HAZE: &str = "731a39171b568298";
 
+/// A mesh program whose dispatch takes an RX 9000 card down (its driver loses the device
+/// there): not drawn on those cards (PCI device ids 0x75xx).
+pub(in crate::Graphics::Pipelines::Pipeline::Make) const RX9000_LOST_MESH: &str = "06a8af4c912176a2";
+
+fn rx9000_mesh_skip() -> bool {
+    static SKIP: OnceLock<bool> = OnceLock::new();
+    *SKIP.get_or_init(|| {
+        crate::Graphics::Device::adapter_vendor_id() == 0x1002
+            && crate::Graphics::Device::adapter_device_id() & 0xFF00 == 0x7500
+    })
+}
+
 #[inline(always)]
 pub(in crate::Graphics::Pipelines::Pipeline::Make) fn leave_out() -> &'static [String] {
     static HASHES: OnceLock<Vec<String>> = OnceLock::new();
@@ -639,6 +663,9 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn left_out(
     let check_water = water_light_skip_enabled();
     let check_haze = heat_haze_skip_enabled();
     let check_amd = amd_glass_skip_enabled();
+    if rx9000_mesh_skip() && shaders.iter().any(|s| s.hash.eq_ignore_ascii_case(RX9000_LOST_MESH)) {
+        return Some("RX 9000 mesh program that loses the device");
+    }
 
     if !has_custom && !check_water && !check_haze && !check_amd {
         return None;
