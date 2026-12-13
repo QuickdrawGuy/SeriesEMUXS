@@ -209,20 +209,52 @@ pub fn answers() -> bool {
     upscaler_of(taken()) != OWN
 }
 
-/// The render size the upscaler draws at: `scale` of the output, on the grid.
+/// The render size the upscaler draws at: about `scale` of the output, on the grid, and of
+/// the output's own shape.
 ///
-/// Both sides snap on their own, so a quality whose scale is not an exact ratio
-/// of the output gives a size of a slightly different shape (0.696 of 1080p is
-/// 1344x752, 1.7872 against the output's 1.7778) which the upscaler resamples
-/// into a smear. The presets therefore carry their exact ratios: Quality is
-/// 2/3 (1280x720 from 1080p), which lands on the grid with the output's shape.
+/// Snapping each side to the grid on its own gives most scales a size of a slightly
+/// different shape (Balanced at 1080p was 1120x624, 1.795 against 1.778; Performance
+/// 960x544), which the upscaler maps onto the screen stretched: smears and coloured
+/// speckles that Quality (2/3, 1280x720) never had. So the size is the output's shape in
+/// whole steps that land on the grid on both sides (256x144 for any 16:9 output), the step
+/// count nearest `scale`. Native (DLAA) and an output whose shape has no such step within it (an odd size)
+/// keeps the per-side snap.
 pub fn render_size(width: i32, height: i32) -> (i32, i32) {
     let scale = f64::from(f32::from_bits(taken() as u32));
-    let side = |output: i32| {
-        let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
-        lines.min(output / GRID).max(1) * GRID
-    };
-    (side(width), side(height))
+    // Native (DLAA) keeps the output itself, snapped as before.
+    let shaped = if scale < 0.99 { same_shape_size(width, height, scale) } else { None };
+    shaped.unwrap_or_else(|| {
+        let side = |output: i32| {
+            let lines = (f64::from(output) * scale / f64::from(GRID) + 0.5).floor() as i32;
+            lines.min(output / GRID).max(1) * GRID
+        };
+        (side(width), side(height))
+    })
+}
+
+/// About `scale` of `width` x `height`, of exactly its shape, both sides on the grid.
+pub(in crate::Graphics::Presentation::Dlss) fn same_shape_size(width: i32, height: i32, scale: f64) -> Option<(i32, i32)> {
+    fn gcd(mut a: i32, mut b: i32) -> i32 {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    }
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let g = gcd(width, height);
+    let (a, b) = (width / g, height / g);
+    let (ka, kb) = (GRID / gcd(a, GRID), GRID / gcd(b, GRID));
+    let k = ka / gcd(ka, kb) * kb;
+    let (step_w, step_h) = (a.checked_mul(k)?, b.checked_mul(k)?);
+    let most = (width / step_w).min(height / step_h);
+    if most < 1 {
+        return None;
+    }
+    let n = (f64::from(width) * scale / f64::from(step_w)).round() as i32;
+    let n = n.clamp(1, most);
+    Some((n * step_w, n * step_h))
 }
 
 pub(in crate::Graphics::Presentation::Dlss) const FFX_OK: u32 = 0;

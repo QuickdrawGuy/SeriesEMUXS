@@ -27,11 +27,23 @@ pub(in crate::ShaderIr::Emit::Lower) fn valu_op(&mut self, inst: &Inst, guard: O
                 let b = self.s.m.cast(c, Cast::ZExt, b, i64t);
                 let product = self.s.m.bin(c, Bin::Mul, a, b);
                 let r = self.s.m.bin(c, Bin::Add, product, x);
-                let carry = self.s.m.cmp(c, Pred::IULT, r, x);
+                let (lo, hi) = self.split64(r);
+                let carry = if host_is_amd() {
+                    // The carry (r < x, unsigned) compared a dword at a time, high first: as one
+                    // 64-bit compare AMD's shader compiler answers it wrong where the addend
+                    // shares a register with a factor. The same answer on every card.
+                    let (x_lo, x_hi) = self.split64(x);
+                    let below = self.s.m.cmp(c, Pred::IULT, hi, x_hi);
+                    let level = self.s.m.cmp(c, Pred::EQ, hi, x_hi);
+                    let low_below = self.s.m.cmp(c, Pred::IULT, lo, x_lo);
+                    let tie = self.s.m.bin(c, Bin::And, level, low_below);
+                    self.s.m.bin(c, Bin::Or, below, tie)
+                } else {
+                    self.s.m.cmp(c, Pred::IULT, r, x)
+                };
                 let Some(Operand::Vector { reg, .. }) = v.dst else {
                     return Err("a 64-bit result");
                 };
-                let (lo, hi) = self.split64(r);
                 self.write(inst, Reg::V(reg), lo, guard);
                 self.write(inst, Reg::V(reg + 1), hi, guard);
                 if let Some(Operand::Scalar { code, .. }) = v.carry

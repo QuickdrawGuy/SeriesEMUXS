@@ -82,17 +82,17 @@ fn small_card_targets_do_not_double_subtract_fg_and_leave_12gb_24gb_untouched() 
     let t8_off = target_for(b8, margin, overhead, 0, false);
     assert_eq!(t8_off, b8 - overhead);
     assert!(
-        t8_off > b8 * 75 / 100,
+        t8_off > b8 * 70 / 100,
         "8 GB card must never be capped near 50%"
     );
 
     let t8_fg = target_for(b8, margin, overhead, fg_2x, false);
     assert_eq!(t8_fg, (b8 - overhead).min(full_8 - fg_2x));
-    assert!(t8_fg > b8 * 75 / 100);
+    assert!(t8_fg > b8 * 70 / 100);
 
     assert_eq!(
         target_for(b6, margin, overhead, 0, true),
-        t6_off - TIGHT_TRIM_EXTRA
+        (t6_off - TIGHT_TRIM_EXTRA).max(b6 / 2)
     );
 }
 

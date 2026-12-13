@@ -26,7 +26,8 @@ use crate::ShaderIr::Native::{HwStage, NativeProgram, RootType};
 use crate::ShaderIr::{ShaderError, Io, IrCore, Resource, Structure};
 
 pub use Lower::{
-    host_uses_wave32, set_host_max_wave, set_wave_lane_count_min, wave_lane_count_min,
+    host_is_amd, host_uses_wave32, set_host_amd, set_host_max_wave, set_wave_lane_count_min,
+    wave_lane_count_min,
 };
 pub use Rect::rect_list_gs;
 pub use Sampler::StaticSampler;

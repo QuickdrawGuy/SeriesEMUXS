@@ -261,6 +261,26 @@ pub(in crate::ShaderIr::Emit::Lower) fn legacy_mul(&mut self, inst: &Inst, a: V,
         self.group_sync(e);
     }
 
+    /// On AMD, a device-wide memory fence before an atomic of the console's ray-tracing
+    /// structure builder (the compute programs that read a spilled user-data table): the
+    /// node writes ahead of the atomic must be seen by other groups before it, which AMD's
+    /// cards do not ensure without one (the structure came out broken, and the card hung on
+    /// it). Only the fence: no thread waits.
+    pub(in crate::ShaderIr::Emit::Lower) fn builder_fence(&mut self) {
+        if !host_is_amd()
+            || self.x.native.stage != HwStage::Cs
+            || !crate::ShaderIr::Spill::is_spilled(self.x.native)
+        {
+            return;
+        }
+        // The barrier operation's flag for a fence of device memory alone.
+        const UAV_FENCE_GLOBAL: u32 = 2;
+        let mode = self.s.m.i32(UAV_FENCE_GLOBAL);
+        let void = self.s.t.void;
+        self.s
+            .op(self.cur, "barrier", Attr::NoDuplicate, void, 80, &[mode]);
+    }
+
     pub(in crate::ShaderIr::Emit::Lower) fn group_sync(&mut self, block: usize) {
         self.meets.push(self.ir_block(block));
         let mode = self.s.m.i32(MEETING_MODE);

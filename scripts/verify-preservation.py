@@ -4,7 +4,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-UPSTREAM = "6523fe91d46a9cd4056660c867733c525085f21e"
+UPSTREAM = "ede6f8e205eb64d72c0514bd93311b913de28e45"
 
 def git(*args):
     return subprocess.check_output(["git", "-C", str(ROOT), *args])

@@ -220,7 +220,9 @@ fn cached(
     container: &[u8],
     translate: impl Fn(&[u8]) -> Result<HostShader, String> + Send + Sync,
 ) -> Result<HostShader, String> {
-    let wave_b = [u8::from(wave32)];
+    // The AMD translations (`ShaderIr::Emit::host_is_amd`) in their own entries; on other
+    // cards the key is what it was.
+    let wave_b = [u8::from(wave32) | u8::from(crate::ShaderIr::Emit::host_is_amd()) << 1];
     let diag_b = [u8::from(diagnostics)];
     let key = {
         let _zone = crate::Profiling::zone!("shader cache: key");

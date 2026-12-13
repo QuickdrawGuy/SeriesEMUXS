@@ -104,7 +104,7 @@ pub const SETTINGS: &[Setting] = &[
             c("1", 1.0),
         ],
         when: When::Now,
-        env: None,
+        env: Some(crate::System::LaunchOptions::LaunchOption::Sharpening),
     },
     Setting {
         key: "exposure",

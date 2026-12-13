@@ -77,21 +77,52 @@ pub(in crate::Runtime::MouseHook) static LAST_LOGGED_SEAT: AtomicU8 = AtomicU8::
 
 pub(in crate::Runtime::MouseHook) const DEFAULT_CAMERA_SENS: f32 = 0.0022;
 
-pub(in crate::Runtime::MouseHook) const LIVE_US: u64 = 100_000;
+/// How long after the title's last camera read the camera still counts as
+/// live: long enough that a slow frame or a hitch never hands the mouse to the
+/// stick, short enough that a minigame gets the stick quickly.
+pub(in crate::Runtime::MouseHook) const LIVE_US: u64 = 300_000;
 
-pub(in crate::Runtime::MouseHook) const BLEND_US: u64 = 1_500;
+/// A camera not read for this long starts again from now, so a camera that
+/// comes back (getting in a car, leaving a cutscene) does not jump.
+pub(in crate::Runtime::MouseHook) const STALE_US: u64 = 400_000;
+
+/// Cameras remembered at once; the one read longest ago gives way.
+pub(in crate::Runtime::MouseHook) const READERS_MAX: usize = 8;
 
 pub(in crate::Runtime::MouseHook) static BASE: AtomicUsize = AtomicUsize::new(0);
 
 pub(in crate::Runtime::MouseHook) static AFTER: AtomicUsize = AtomicUsize::new(0);
 
-pub(in crate::Runtime::MouseHook) static CAM_DX: AtomicI32 = AtomicI32::new(0);
+/// Every count of raw motion since start. Each camera remembers where it
+/// last read these, so each one gets all the motion since its own last read
+/// and none is lost to another camera or to a slow frame.
+pub(in crate::Runtime::MouseHook) static TOTAL_X: AtomicI64 = AtomicI64::new(0);
 
-pub(in crate::Runtime::MouseHook) static CAM_DY: AtomicI32 = AtomicI32::new(0);
+pub(in crate::Runtime::MouseHook) static TOTAL_Y: AtomicI64 = AtomicI64::new(0);
+
+pub(in crate::Runtime::MouseHook) struct Reader {
+    block: usize,
+    round: u64,
+    x: i64,
+    y: i64,
+    us: u64,
+}
+
+/// The cameras being read, and where motion was last thrown away
+/// ([`clear_motion`]): a camera read before that point starts from it.
+pub(in crate::Runtime::MouseHook) struct Readers {
+    round: u64,
+    cleared: (i64, i64),
+    list: Vec<Reader>,
+}
+
+pub(in crate::Runtime::MouseHook) static READERS: Mutex<Readers> = Mutex::new(Readers {
+    round: 0,
+    cleared: (0, 0),
+    list: Vec::new(),
+});
 
 pub(in crate::Runtime::MouseHook) static LAST_LOOK_US: AtomicU64 = AtomicU64::new(0);
-
-pub(in crate::Runtime::MouseHook) static BLEND_LATCH: Mutex<(usize, u64, i32, i32)> = Mutex::new((0, 0, 0, 0));
 
 pub(in crate::Runtime::MouseHook) static START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
@@ -100,9 +131,11 @@ pub(in crate::Runtime::MouseHook) static START: LazyLock<Instant> = LazyLock::ne
 /// drag drives a stick (Alt or a side button held: hotwiring and the like),
 /// the camera is left alone and the drag goes to the stick ([`set_dragging`]).
 ///
-/// Off: the mouse drives the emulated right stick, which the game turns with its own
-/// controller smoothing.
-pub(in crate::Runtime::MouseHook) static WANTED: LazyLock<bool> = LazyLock::new(|| false);
+/// On: the camera turns as the mouse moves, with no stick, no smoothing and no
+/// controller acceleration in between. Where the title stops reading the camera
+/// (hotwiring and other minigames), the mouse drives the right stick again
+/// ([`camera_live`]).
+pub(in crate::Runtime::MouseHook) static WANTED: LazyLock<bool> = LazyLock::new(|| true);
 
 pub(in crate::Runtime::MouseHook) static DRAGGING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -160,14 +193,15 @@ pub(in crate::Runtime::MouseHook) fn bytes(base: usize, rva: usize, n: usize) ->
 
 pub fn add_motion(dx: i32, dy: i32) {
     if BASE.load(Ordering::Relaxed) != 0 {
-        CAM_DX.fetch_add(dx, Ordering::Relaxed);
-        CAM_DY.fetch_add(dy, Ordering::Relaxed);
+        TOTAL_X.fetch_add(i64::from(dx), Ordering::AcqRel);
+        TOTAL_Y.fetch_add(i64::from(dy), Ordering::AcqRel);
     }
 }
 
 pub fn clear_motion() {
-    CAM_DX.store(0, Ordering::Relaxed);
-    CAM_DY.store(0, Ordering::Relaxed);
+    let mut readers = READERS.lock().unwrap_or_else(|e| e.into_inner());
+    readers.round = readers.round.wrapping_add(1);
+    readers.cleared = (TOTAL_X.load(Ordering::Acquire), TOTAL_Y.load(Ordering::Acquire));
 }
 
 pub fn camera_live() -> bool {
@@ -180,21 +214,29 @@ pub fn camera_live() -> bool {
 
 pub(in crate::Runtime::MouseHook) fn take_motion(block: usize) -> (i32, i32) {
     let now = now_us();
-    let last = LAST_LOOK_US.swap(now, Ordering::Relaxed);
-    let mut latch = BLEND_LATCH.lock().unwrap_or_else(|e| e.into_inner());
-    let (last_block, last_us, last_dx, last_dy) = *latch;
-    if block != last_block && last_block != 0 && now.saturating_sub(last_us) < BLEND_US {
-        return (last_dx, last_dy);
-    }
-    let dx = CAM_DX.swap(0, Ordering::AcqRel);
-    let dy = CAM_DY.swap(0, Ordering::AcqRel);
-    let (dx, dy) = if last == 0 || now.saturating_sub(last) >= LIVE_US {
-        (0, 0)
-    } else {
-        (dx, dy)
+    LAST_LOOK_US.store(now, Ordering::Relaxed);
+    let total = (TOTAL_X.load(Ordering::Acquire), TOTAL_Y.load(Ordering::Acquire));
+    let mut readers = READERS.lock().unwrap_or_else(|e| e.into_inner());
+    let (round, cleared) = (readers.round, readers.cleared);
+    let Some(reader) = readers.list.iter_mut().find(|r| r.block == block) else {
+        if readers.list.len() >= READERS_MAX
+            && let Some(oldest) = (0..readers.list.len()).min_by_key(|&i| readers.list[i].us)
+        {
+            readers.list.swap_remove(oldest);
+        }
+        readers.list.push(Reader { block, round, x: total.0, y: total.1, us: now });
+        return (0, 0);
     };
-    *latch = (block, now, dx, dy);
-    (dx, dy)
+    let from = if now.saturating_sub(reader.us) >= STALE_US {
+        total
+    } else if reader.round != round {
+        cleared
+    } else {
+        (reader.x, reader.y)
+    };
+    *reader = Reader { block, round, x: total.0, y: total.1, us: now };
+    let part = |d: i64| d.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+    (part(total.0 - from.0), part(total.1 - from.1))
 }
 
 pub(in crate::Runtime::MouseHook) unsafe extern "C" fn look_entered(regs: *mut Regs) {

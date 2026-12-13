@@ -74,6 +74,8 @@ pub(crate) struct LaunchConfig {
     pub(in crate::Launcher) fps_cap: u32,
     /// NVIDIA Reflex on (default) or off. Frame generation keeps it on.
     pub(in crate::Launcher) reflex: bool,
+    /// Sharpening of the upscaled picture in tenths: 0 off, up to 10.
+    pub(in crate::Launcher) sharpening: u32,
 }
 
 impl Default for LaunchConfig {
@@ -91,13 +93,13 @@ impl Default for LaunchConfig {
             graphics_profile: 2,
             fps_cap: 0,
             reflex: true,
+            sharpening: 3,
         }
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::Launcher) enum Section {
-    Game,
     Display,
     Graphics,
     Controls,
@@ -131,6 +133,20 @@ pub(in crate::Launcher) struct LauncherApp {
     pub(in crate::Launcher) focus: usize,
     /// Rows drawn on the current page last frame, for keyboard wrap-around.
     pub(in crate::Launcher) row_count: usize,
+    /// Where the next tile of the current page goes.
+    pub(in crate::Launcher) grid: Grid,
+    /// The focused tile's name and note, shown under the tiles.
+    pub(in crate::Launcher) help: Option<(String, String)>,
+}
+
+/// The tile grid of a page: four columns, filled left to right, row by row.
+#[derive(Clone, Copy, Default)]
+pub(in crate::Launcher) struct Grid {
+    pub(in crate::Launcher) x: f32,
+    pub(in crate::Launcher) y: f32,
+    pub(in crate::Launcher) width: f32,
+    pub(in crate::Launcher) col: usize,
+    pub(in crate::Launcher) bottom: f32,
 }
 
 pub(in crate::Launcher) fn repo_dir() -> PathBuf {
@@ -332,12 +348,13 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
             _ => "0.50".to_owned(),
         };
         add(LaunchOption::UpscalerScale, scale);
-        // Each mode its own model: the first-generation transformer (K) where
-        // the render is large (DLAA, Quality, Balanced), the second (M) for
-        // Performance and its Ultra Performance one (L) where it is smallest:
-        // K at half size and below smears what moves.
+        // Each mode its own model: the first-generation transformer (K) for DLAA
+        // and Balanced, the second (M) for Quality and Performance, and its Ultra
+        // Performance one (L) where the render is smallest. K at Quality left a
+        // dark smear behind moving characters, and at half size and below it
+        // smears what moves.
         let preset = match dlss {
-            "performance" => "m",
+            "quality" | "performance" => "m",
             "ultraperformance" => "l",
             _ => "k",
         };
@@ -352,8 +369,24 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
             add(LaunchOption::AmdSdkDir, sdk.to_string_lossy().into_owned());
         }
         add(LaunchOption::UpscalerScale, format!("{:.7}", cfg.scale()));
+    } else if fsr_files_present() {
+        // No upscaling. The title's own upscaler (its console build of FidelityFX) draws
+        // nothing on PC, so the title is led to AMD's PC FidelityFX instead, as with FSR,
+        // at the full output size: no upscale, only its anti-aliasing.
+        add(LaunchOption::Upscaler, "fsr".into());
+        add(LaunchOption::FsrUpscaler, "1".into());
+        add(
+            LaunchOption::AmdSdkDir,
+            root.join("amd-sdk").join("FidelityFX").join("bin").to_string_lossy().into_owned(),
+        );
+        add(LaunchOption::UpscalerScale, "1.0".into());
     } else {
-        add(LaunchOption::Upscaler, "off".into());
+        // No upscaling and no AMD files: DLSS at the full output size (DLAA) in place of
+        // the title's own upscaler, which draws nothing on PC.
+        add(LaunchOption::Upscaler, "dlss".into());
+        add(LaunchOption::UpscalerScale, "1.0".into());
+        add(LaunchOption::DlssPreset, "k".into());
+        add(LaunchOption::DlssFastRecord, "1".into());
     }
 
     let fg_on = cfg.fg_times >= 2 && dlss != "off";
@@ -384,6 +417,7 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
         if matches!(cfg.fps_cap, 30 | 60) { cfg.fps_cap } else { 0 }.to_string(),
     );
     add(LaunchOption::Reflex, if cfg.reflex { "1" } else { "0" }.into());
+    add(LaunchOption::Sharpening, format!("{:.1}", cfg.sharpening.min(10) as f32 / 10.0));
     add(
         LaunchOption::MouseSensitivity,
         format!("{:.2}", cfg.mouse_sens.clamp(0.2, 3.0)),
@@ -424,32 +458,34 @@ pub(in crate::Launcher) fn launch_game_process(cfg: &LaunchConfig) -> Result<(),
     Ok(())
 }
 
-/// Xbox Series hardware: a matte black shell, white type, and the green of the
-/// power light. Green appears only where something is on or chosen.
+/// Xbox Series hardware and the Xbox dashboard: a black shell, flat tiles, white type,
+/// the white focus frame, and the green of the power light, used only where something
+/// is on or starts the game.
 pub(in crate::Launcher) mod Theme {
     use eframe::egui::Color32;
 
-    pub const SHELL: Color32 = Color32::from_rgb(0x0C, 0x0D, 0x0C);
+    pub const SHELL: Color32 = Color32::from_rgb(0x05, 0x06, 0x05);
     pub const PANEL: Color32 = Color32::from_rgb(0x14, 0x16, 0x14);
+    pub const TILE: Color32 = Color32::from_rgb(0x16, 0x18, 0x16);
     pub const FOCUS: Color32 = Color32::from_rgb(0x1C, 0x1F, 0x1C);
     pub const EDGE: Color32 = Color32::from_rgb(0x27, 0x2B, 0x27);
     pub const GREEN: Color32 = Color32::from_rgb(0x10, 0x7C, 0x10);
-    pub const GREEN_LIT: Color32 = Color32::from_rgb(0x2B, 0xB6, 0x2B);
-    pub const WHITE: Color32 = Color32::from_rgb(0xF3, 0xF5, 0xF3);
-    pub const MUTED: Color32 = Color32::from_rgb(0x8C, 0x94, 0x8C);
+    pub const GREEN_HOT: Color32 = Color32::from_rgb(0x13, 0x8C, 0x13);
+    pub const GREEN_LIT: Color32 = Color32::from_rgb(0x2F, 0xC3, 0x35);
+    pub const WHITE: Color32 = Color32::from_rgb(0xF4, 0xF6, 0xF3);
+    pub const MUTED: Color32 = Color32::from_rgb(0x8A, 0x92, 0x8A);
     pub const DIM: Color32 = Color32::from_rgb(0x4A, 0x50, 0x4A);
+    pub const FAINT: Color32 = Color32::from_rgb(0x3C, 0x42, 0x3C);
     pub const FAULT: Color32 = Color32::from_rgb(0xF0, 0x4A, 0x52);
 
     pub const TITLEBAR_H: f32 = 30.0;
-    pub const HEADER_H: f32 = 118.0;
-    pub const FOOTER_H: f32 = 72.0;
-    pub const ROW_H: f32 = 64.0;
-    pub const VALUE_W: f32 = 210.0;
-    pub const SIDE: i8 = 40;
+    /// The console side on the left.
+    pub const SIDE_W: f32 = 420.0;
+    pub const TILE_H: f32 = 112.0;
+    pub const GAP: f32 = 8.0;
 }
 
-pub(in crate::Launcher) const PAGES: [(Section, &str); 4] = [
-    (Section::Game, "Game"),
+pub(in crate::Launcher) const PAGES: [(Section, &str); 3] = [
     (Section::Display, "Display"),
     (Section::Graphics, "Graphics"),
     (Section::Controls, "Controls"),
@@ -484,29 +520,34 @@ pub(in crate::Launcher) fn chevron(p: &egui::Painter, c: egui::Pos2, left: bool,
     p.line_segment([c + Vec2::new(-d * 3.5, 0.0), c + Vec2::new(d * 3.5, 7.0)], stroke);
 }
 
-/// The top of a Series X is a grid of round vents lit green from inside.
-/// Drawn once, in the header, fading out to the left.
-pub(in crate::Launcher) fn draw_vents(p: &egui::Painter, area: egui::Rect, glow: f32) {
+/// The top of a Series X: round vents over the whole console side, lit green from inside,
+/// brightest behind the Play bar (`light`) and dark toward the settings.
+pub(in crate::Launcher) fn draw_vent_field(p: &egui::Painter, area: egui::Rect, light: egui::Pos2, glow: f32) {
     let pitch = 13.0;
-    let r = 3.6;
-    let cols = (area.width() / pitch) as i32;
-    let rows = (area.height() / pitch) as i32;
+    let r = 3.1;
+    let row_h = pitch * 0.866;
+    let rows = (area.height() / row_h) as i32 + 1;
+    let cols = (area.width() / pitch) as i32 + 2;
     for row in 0..rows {
-        for col in 0..cols {
-            let x = area.max.x - pitch * 0.5 - col as f32 * pitch - if row % 2 == 1 { pitch * 0.5 } else { 0.0 };
-            let y = area.min.y + pitch * 0.5 + row as f32 * pitch;
-            if x < area.min.x + r {
+        for col in -1..cols {
+            let x = area.min.x + col as f32 * pitch + if row % 2 == 1 { pitch * 0.5 } else { 0.0 };
+            let y = area.min.y + row as f32 * row_h;
+            if x < area.min.x - r || x > area.max.x + r {
                 continue;
             }
-            let t = 1.0 - col as f32 / cols as f32;
-            let lit = (t * t * glow).clamp(0.0, 1.0);
-            let base = Theme::EDGE;
-            let col_c = Color32::from_rgb(
-                (base.r() as f32 + (Theme::GREEN_LIT.r() as f32 - base.r() as f32) * lit) as u8,
-                (base.g() as f32 + (Theme::GREEN_LIT.g() as f32 - base.g() as f32) * lit) as u8,
-                (base.b() as f32 + (Theme::GREEN_LIT.b() as f32 - base.b() as f32) * lit) as u8,
+            let d = (((x - light.x) / 1.6).powi(2) + (y - light.y).powi(2)).sqrt();
+            let mut g = (1.0 - d / 380.0).max(0.0).powf(2.4) * glow;
+            // Fade out toward the settings side.
+            let edge = area.max.x - 70.0;
+            if x > edge {
+                g *= (1.0 - (x - edge) / 70.0).max(0.0);
+            }
+            let c = Color32::from_rgb(
+                (13.0 + g * 35.0) as u8,
+                (15.0 + g * 190.0) as u8,
+                (13.0 + g * 45.0) as u8,
             );
-            p.circle_filled(egui::pos2(x, y), r, col_c);
+            p.circle_filled(egui::pos2(x, y), r, c);
         }
     }
 }

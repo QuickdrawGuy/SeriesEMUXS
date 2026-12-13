@@ -122,6 +122,8 @@ impl Drop for Runtime {
 
 pub(crate) struct Context {
     runtime: Option<Arc<Runtime>>,
+    /// The largest render and output sizes the FSR context was made for.
+    limits: [[u32; 2]; 2],
 }
 
 static CREATED: AtomicU64 = AtomicU64::new(0);
@@ -179,7 +181,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
              what it had"
         );
         (
-            Context { runtime: None },
+            Context { runtime: None, limits: [[0; 2]; 2] },
             if result == Ffx::OK {
                 Ffx::ERROR
             } else {
@@ -196,6 +198,14 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
     let version = title_version(desc);
     let offered = Ffx::versions(Ffx::CREATE_UPSCALE);
     let picked = Ffx::pick_provider(&offered, None);
+    // Room for any render size up to the output (see `dispatch`).
+    let limits = [
+        [
+            title.max_render[0].max(title.max_upscale[0]),
+            title.max_render[1].max(title.max_upscale[1]),
+        ],
+        title.max_upscale,
+    ];
     let try_create = |override_id: Option<u64>| -> (Ffx::Context, u32) {
         let Some(mut backend) = Ffx::backend() else {
             return (std::ptr::null_mut(), Ffx::ERROR);
@@ -225,8 +235,12 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
                 next,
             },
             flags: title.flags,
-            max_render: title.max_render,
-            max_upscale: title.max_upscale,
+            // Room for any render size up to the output: the sizes the emulator answers
+            // (the output's shape, or the full output with the upscaler off) can be larger
+            // than the title's own maximum, and FSR read past its buffers there (a crash in
+            // the driver and the device removed right after the loading screen).
+            max_render: limits[0],
+            max_upscale: limits[1],
             message: Some(message as Message),
         };
         let mut context: Ffx::Context = std::ptr::null_mut();
@@ -284,6 +298,7 @@ pub(crate) fn create(desc: *const u8) -> (Context, u32) {
             runtime: Some(Arc::new(Runtime {
                 context: Mutex::new(context),
             })),
+            limits,
         },
         Ffx::OK,
     )
@@ -351,6 +366,27 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         SKIPPED.fetch_add(1, Relaxed);
         return Ffx::ERROR;
     };
+    // A dispatch larger than the context was made for reads past FSR's own buffers, which
+    // takes the driver down: it is skipped, and the output keeps what it had.
+    let [max_render, max_upscale] = ctx.limits;
+    if title.render[0] > max_render[0]
+        || title.render[1] > max_render[1]
+        || title.upscale[0] > max_upscale[0]
+        || title.upscale[1] > max_upscale[1]
+    {
+        SKIPPED.fetch_add(1, Relaxed);
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if !SAID.swap(true, Relaxed) {
+            tracing::warn!(
+                render = format_args!("{}x{}", title.render[0], title.render[1]),
+                upscale = format_args!("{}x{}", title.upscale[0], title.upscale[1]),
+                max_render = format_args!("{}x{}", max_render[0], max_render[1]),
+                max_upscale = format_args!("{}x{}", max_upscale[0], max_upscale[1]),
+                "FSR: a dispatch larger than its context was skipped (said once; counted)"
+            );
+        }
+        return Ffx::ERROR;
+    }
     let mut code = Ffx::ERROR;
     let mut ran = false;
     crate::Graphics::List::with_state(title_list, |list, state| {

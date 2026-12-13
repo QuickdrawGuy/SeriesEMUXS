@@ -33,6 +33,8 @@ pub enum LaunchOption
     FpsCap,
     /// NVIDIA Reflex: "1" on (the default), "0" off. Frame generation keeps it on.
     Reflex,
+    /// Sharpening of the upscaled picture, 0 (off) to 1.
+    Sharpening,
 }
 
 static TABLE: RwLock<Option<HashMap<LaunchOption, String>>> = RwLock::new(None);

@@ -56,39 +56,42 @@ impl eframe::App for LauncherApp {
 
         draw_titlebar(ctx);
 
-        egui::TopBottomPanel::top("SeriesEmuHeader")
-            .exact_height(Theme::HEADER_H)
+        egui::SidePanel::left("SeriesEmuConsole")
+            .exact_width(Theme::SIDE_W)
+            .resizable(false)
             .show_separator_line(false)
             .frame(egui::Frame::new().fill(Theme::SHELL))
-            .show(ctx, |ui| self.header(ui));
-
-        egui::TopBottomPanel::bottom("SeriesEmuFooter")
-            .exact_height(Theme::FOOTER_H)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(Theme::SHELL))
-            .show(ctx, |ui| self.footer(ui, ctx, &prewarm_snap, prewarming));
+            .show(ctx, |ui| self.console_side(ui, prewarming));
 
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(Theme::SHELL)
-                    .inner_margin(Margin { left: Theme::SIDE - 22, right: Theme::SIDE - 14, top: 14, bottom: 10 }),
+                    .inner_margin(Margin { left: 40, right: 48, top: 22, bottom: 22 }),
             )
             .show(ctx, |ui| {
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    let mut slot = 0;
-                    match self.section {
-                        Section::Game => self.game_page(ui, &mut slot),
-                        Section::Display => self.display_page(ui, &mut slot),
-                        Section::Graphics => self.graphics_page(ui, &mut slot),
-                        Section::Controls => self.controls_page(ui, &mut slot),
-                    }
-                    self.row_count = slot;
-                    if self.focus >= slot {
-                        self.focus = slot.saturating_sub(1);
-                    }
-                });
+                let area = ui.max_rect();
+                let pivot_h = self.pivot(ui, area.min);
+                self.grid = Grid {
+                    x: area.min.x,
+                    y: area.min.y + pivot_h + 28.0,
+                    width: area.width(),
+                    col: 0,
+                    bottom: area.min.y + pivot_h + 28.0,
+                };
+                self.help = None;
+                let mut slot = 0;
+                match self.section {
+                    Section::Display => self.display_page(ui, &mut slot),
+                    Section::Graphics => self.graphics_page(ui, &mut slot),
+                    Section::Controls => self.controls_page(ui, &mut slot),
+                }
+                self.row_count = slot;
+                if self.focus >= slot {
+                    self.focus = slot.saturating_sub(1);
+                }
+                self.help_panel(ui, egui::pos2(area.min.x, self.grid.bottom + 26.0), area.width());
+                self.key_hints(ui, area.right_bottom());
             });
 
         if let PrewarmState::Running(ref prog) = prewarm_snap {
@@ -107,8 +110,8 @@ pub fn show() {
         viewport: egui::ViewportBuilder::default()
             .with_title("SeriesEmu")
             .with_decorations(false)
-            .with_inner_size([960.0, 620.0])
-            .with_min_inner_size([820.0, 560.0])
+            .with_inner_size([1120.0, 700.0])
+            .with_min_inner_size([1040.0, 640.0])
             .with_resizable(true)
             .with_icon(egui::IconData {
                 // The SeriesEmu badge, 64 x 64 RGBA (made from SeriesEmu-logo.svg).
@@ -126,12 +129,14 @@ pub fn show() {
             install_fonts(&cc.egui_ctx);
             Ok(Box::new(LauncherApp {
                 cfg,
-                section: Section::Game,
+                section: Section::Display,
                 launched,
                 prewarm,
                 status: None,
                 focus: 0,
                 row_count: 0,
+                grid: Grid::default(),
+                help: None,
             }))
         }),
     );

@@ -418,9 +418,15 @@ pub(in crate::Graphics::Host) fn record_twin_copy(
     }
 }
 
+/// Device-removed data (breadcrumbs and page faults) on cards other than NVIDIA's, so a
+/// removal there names the list and command the card stopped at. NVIDIA keeps the
+/// small cost off.
 pub(crate) fn dred_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| None::<std::ffi::OsString>.is_some())
+    *ON.get_or_init(|| {
+        crate::Graphics::Dxgi::selected_card()
+            .is_some_and(|(name, _)| !name.to_ascii_uppercase().contains("NVIDIA"))
+    })
 }
 
 pub(in crate::Graphics::Host) static MESH_GROUPS: [std::sync::atomic::AtomicU64; 2] =

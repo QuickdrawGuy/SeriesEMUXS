@@ -319,3 +319,24 @@ fn model_path_discovery_deduplicates_explicit_paths() {
     let found = discover_model_paths_from(&explicit, None, None, None);
     assert_eq!(found.len(), 1);
 }
+
+#[test]
+fn render_sizes_keep_the_output_shape() {
+    // 16:9 outputs step by 256x144.
+    assert_eq!(same_shape_size(1920, 1080, 2.0 / 3.0), Some((1280, 720)));
+    assert_eq!(same_shape_size(1920, 1080, 0.58), Some((1024, 576)));
+    assert_eq!(same_shape_size(1920, 1080, 0.50), Some((1024, 576)));
+    assert_eq!(same_shape_size(2560, 1440, 0.58), Some((1536, 864)));
+    assert_eq!(same_shape_size(2560, 1440, 0.50), Some((1280, 720)));
+    assert_eq!(same_shape_size(2560, 1440, 2.0 / 3.0), Some((1792, 1008)));
+    for (w, h) in [(1920, 1080), (2560, 1440), (1600, 900), (1280, 720)] {
+        for s in [0.33, 0.5, 0.58, 2.0 / 3.0] {
+            let (rw, rh) = same_shape_size(w, h, s).unwrap();
+            assert_eq!(rw % 16, 0);
+            assert_eq!(rh % 16, 0);
+            assert_eq!(i64::from(rw) * i64::from(h), i64::from(rh) * i64::from(w));
+        }
+    }
+    // No step of an odd shape fits: the caller snaps each side.
+    assert_eq!(same_shape_size(1366, 768, 0.5), None);
+}
