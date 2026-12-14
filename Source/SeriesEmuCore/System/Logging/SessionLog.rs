@@ -12,7 +12,8 @@ use tracing::{Event, Level, Metadata, Subscriber};
 
 const PREFIX: &str = "seriesemuxs-play-";
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-const MAX_LINE: usize = 4096;
+// The GPU report contains forty pass rows plus thirty pixel-program rows.
+const MAX_LINE: usize = 16 * 1024;
 const KEEP: usize = 5;
 const CAPPED: &str = "\n[diagnostics] Log size limit reached; further events were not saved.\n";
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -210,6 +211,9 @@ impl Subscriber for SessionSubscriber {
             event.metadata().target()
         );
         event.record(&mut line);
+        if line.0.len() >= MAX_LINE - 4 {
+            line.0.push_str(" [field data truncated]");
+        }
         line.0.push('\n');
         if let Err(mpsc::TrySendError::Full(_)) = self.send.try_send(line.0) {
             DROPPED.fetch_add(1, Ordering::Relaxed);
@@ -307,5 +311,25 @@ mod Tests {
         assert_eq!(lines.len(), 2);
         assert!(lines[0].contains("aggregate report"));
         assert!(lines[1].contains("answer=42"));
+    }
+    #[test]
+    fn LargeTimingReportRetainsItsPixelProgramTail() {
+        let (send, receive) = mpsc::sync_channel(1);
+        let logger = SessionSubscriber {
+            send,
+            since: Instant::now(),
+            next_span: AtomicU64::new(1),
+        };
+        let was_active = ACTIVE.swap(true, Ordering::AcqRel);
+        let report = format!(
+            "{} final-pixel-program",
+            "draws: 0123456789abcdef + fedcba9876543210 0.123 (2.0, 0.456); ".repeat(120)
+        );
+        assert!(report.len() > 4096);
+        tracing::subscriber::with_default(logger, || tracing::info!("{report}"));
+        ACTIVE.store(was_active, Ordering::Release);
+        let saved = receive.recv().unwrap();
+        assert!(saved.contains("final-pixel-program"));
+        assert!(!saved.contains("[field data truncated]"));
     }
 }
