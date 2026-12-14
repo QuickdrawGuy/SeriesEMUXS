@@ -25,7 +25,7 @@ REVIEWED_PATCHES = {
 }
 
 REVIEWED_ADDITIONS = {
-    "Source/SeriesEmuCore/System/Logging/SessionLog.rs": "1a06851d36bb344680e5c173be3a145ca22a8d799d82a9ef16076d267ae62401",
+    "Source/SeriesEmuCore/System/Logging/SessionLog.rs": "a01a22758dc1739a62adecce1bfa6cfc130dfdd667a8212de05b06399bccf447",
 }
 
 def git(*args):
