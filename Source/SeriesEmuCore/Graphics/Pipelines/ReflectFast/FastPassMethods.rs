@@ -58,6 +58,9 @@ impl FastPass {
         in_heap_gpu: Option<D3D12_GPU_DESCRIPTOR_HANDLE>,
     ) -> ClearEffect {
         let clear = [0.0f32; 4];
+        // UAV clears are compute operations: order earlier writes before the
+        // clear as well as ordering subsequent readers after it.
+        crate::Graphics::Barriers::uav_wait(list);
         if let Some(gpu) = in_heap_gpu {
             let cpu = self.bind_cpu_uav(device, tex, format, mip_slice);
             // SAFETY: open list, tex in UNORDERED_ACCESS layout, `gpu` resides
@@ -200,16 +203,7 @@ pub(crate) fn clear_u31(
     };
     // SAFETY: live resource.
     let desc = unsafe { tex.GetDesc() };
-    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        || desc.Format.0 != 26
-        || desc.SampleDesc.Count != 1
-        || !desc
-            .Flags
-            .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
-        || desc.Width == 0
-        || desc.Height == 0
-        || mip_slice >= u32::from(desc.MipLevels)
-    {
+    if !supports_reflection_uav(&desc, mip_slice) {
         return ClearEffect::None;
     }
     let w = ((desc.Width as u32) >> mip_slice).max(1);
@@ -311,16 +305,7 @@ pub(crate) fn clamp_u31(
     };
     // SAFETY: live resource.
     let desc = unsafe { tex.GetDesc() };
-    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        || desc.Format.0 != 26
-        || desc.SampleDesc.Count != 1
-        || !desc
-            .Flags
-            .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
-        || desc.Width == 0
-        || desc.Height == 0
-        || mip_slice >= u32::from(desc.MipLevels)
-    {
+    if !supports_reflection_uav(&desc, mip_slice) {
         return ClearEffect::None;
     }
     let w = ((desc.Width as u32) >> mip_slice).max(1);
