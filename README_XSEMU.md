@@ -2,7 +2,7 @@
 
 XSEmu packaging for [SeriesEmu](https://github.com/ultimateskidder69420/SeriesEmu/releases/tag/v1.6), pinned to upstream commit `ede6f8e205eb64d72c0514bd93311b913de28e45` (v1.6).
 
-This includes the redesigned launcher and all upstream changes through v1.6: AMD shader/queue stability changes, direct mouse movement and UMA support, together with the earlier stutter, alias-pool and upscaling fixes. The original v1.6 source snapshot is preserved exactly, including its settings and defaults. Upstream still reports Cargo version `1.0.0`; the pinned source commit identifies this release.
+This includes the redesigned launcher and all upstream changes through v1.6: AMD shader/queue stability changes, direct mouse movement and UMA support, together with the earlier stutter, alias-pool and upscaling fixes. It also applies the developer-recommended RT-off lighting correction described below. Upstream still reports Cargo version `1.0.0`; the pinned source commit identifies this release.
 
 ## Install in XSEmu
 
@@ -14,7 +14,15 @@ Keep `victory.exe` in the runner's writable installation folder. Moving it alone
 
 ## Original behavior
 
-Every file under `Source/`, including its engine, launcher, defaults, dependencies and lockfile, is unchanged. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+The launcher, saved settings, hardware presets, dependencies and lockfile are unchanged. The only changes under `Source/` are the three RT-off lighting policy helpers in `RtShadowHashesTable.rs` and their tests in `Ambient/Tests.rs`. The preservation checker pins both complete modified files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+
+## RT-off lighting correction
+
+When hardware ray tracing is disabled, the indoor bloom correction and the known RT traced-shadow skip now default to enabled, and the opaque ray-miss pass defaults to skipped. This activates the existing room-light limits, reflection luminance clamp, and GPU-readiness guards instead of adding a global brightness adjustment. Hardware RT behavior is unchanged: these two corrections stay disabled and the ray-miss pass remains enabled. The existing alpha, water and unknown-layer exclusions are preserved.
+
+The helpers retain their explicit true/false parsing, including case-insensitive on/off and yes/no; an absent or invalid value uses the corrected defaults. The original launcher currently calls these helpers without raw overrides, so no new environment variable or launcher setting is introduced.
+
+Update/build the runner in XSEmu, fully stop the running game and SeriesEmu, then relaunch. The affected passes are selected at command dispatch or compiled afresh in memory, so existing translated game shaders remain valid; no shader-cache deletion or fresh preload is required. Automated tests cover the policies, RT gating, opaque-layer scope, and compilation of the legacy, custom and corrected-default ambient HLSL variants. Visual confirmation still requires replaying the affected scene on the user's GPU.
 
 Settings remain in `%LOCALAPPDATA%\SeriesEmu\config\launcher.toml`. Saves remain in `%LOCALAPPDATA%\SeriesEmu\saves`, caches in `cache`, and crash reports in `crash`. The adapter runs the original save/settings migration before inserting the selected executable path. It preserves the other TOML values and comments, and refuses to replace malformed settings.
 
@@ -30,7 +38,7 @@ Native commands are forwarded without translation:
 .\victory.exe preload --used
 ```
 
-The original standalone build still works with `./build.ps1`; it produces the original `executable/SeriesEmu.exe` and uses the same settings and saves.
+The standalone build still works with `./build.ps1`; it produces `executable/SeriesEmu.exe` with the same lighting correction and uses the same settings and saves.
 
 ## Build and verification
 
@@ -40,9 +48,9 @@ XSEmu's exact build command is:
 cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target -p victory --bin victory
 ```
 
-The root compatibility workspace is separate from the unchanged `Source` workspace. `victory-formats` exposes the original pure codec modules; its BCPack table is an exact copy of the original table so XSEmu does not download an unrelated one.
+The root compatibility workspace is separate from the native `Source` workspace. `victory-formats` exposes the original pure codec modules; its BCPack table is an exact copy of the original table so XSEmu does not download an unrelated one.
 
-Run `python scripts/verify-preservation.py`, `cargo test --locked -p victory --lib -- --test-threads=1`, and `python scripts/check-codec-baseline.py`. Windows tests cover the launcher's descendant-process lifetime and argument quoting; other platforms can run the path/settings/bundle and original codec tests. CI uses Windows for the actual XSEmu build command and these integration checks. No included test executes a game or proves game-specific rendering, stability or frame rates.
+Run `python scripts/verify-preservation.py`, `cargo test --locked -p victory --lib -- --test-threads=1`, and `python scripts/check-codec-baseline.py`. Windows tests cover the launcher's descendant-process lifetime and argument quoting; other platforms can run the path/settings/bundle and original codec tests. Windows CI also runs the native Ambient, ReflectAmbientTests and ReflectFast test groups before the actual XSEmu build command and integration checks. No included test executes a game or proves game-specific rendering, stability or frame rates.
 
 One existing upstream XMA continuation-packet fixture fails in the unchanged source (`the_frame_after_continuation_packets_starts_in_the_next_packet_with_frames`, expected 49184, received 32864). The baseline checker reports that failure explicitly and rejects any additional codec failures. The integration preserves the original codec implementation rather than changing audio behavior.
 
