@@ -16,12 +16,6 @@ fn log_indirect_rects_fallback() {
 
 #[cold]
 #[inline(never)]
-fn log_indirect_sky_miss_dropped() {
-    once!("reflections: indirect CS_RayMiss for opaque surfaces left out");
-}
-
-#[cold]
-#[inline(never)]
 fn log_indirect_drop(reason: &str) {
     INDIRECT_DROP_SAID.call_once(|| {
         tracing::warn!(reason, "indirect execution: dropped, and why (said once)");
@@ -132,12 +126,8 @@ impl State {
                 DROPPED.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            if self.sky_miss_left_out(p) {
-                if self.seed_left_out_miss(list, p) || self.fast_clear_left_out_miss(list, p) {
-                    return true;
-                }
-                log_indirect_sky_miss_dropped();
-                return false;
+            if max != 0 && self.replace_sky_miss(list, p) {
+                return true;
             }
         }
 

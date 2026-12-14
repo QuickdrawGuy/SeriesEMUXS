@@ -327,10 +327,7 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
-        if self.sky_miss_left_out(p) {
-            if !self.seed_left_out_miss(list, p) {
-                self.fast_clear_left_out_miss(list, p);
-            }
+        if x != 0 && y != 0 && z != 0 && self.replace_sky_miss(list, p) {
             return;
         }
         if !self.bind(list, p, true) {
@@ -423,6 +420,30 @@ impl State {
             && sky_miss_layer_left_out(self.miss_layer(p))
     }
 
+    pub(in crate::Graphics::Commands::Draw) fn replace_sky_miss(
+        &mut self,
+        list: &HostList,
+        p: &HostPipeline,
+    ) -> bool {
+        if !self.sky_miss_left_out(p) {
+            return false;
+        }
+        if self.seed_left_out_miss(list, p) || self.fast_clear_left_out_miss(list, p) {
+            return true;
+        }
+        // A missing view or failed replacement must not silently suppress the
+        // original writer and let stale reflection data reach the next pass.
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| {
+            tracing::warn!(
+                shader = p.stages.first().map(|s| s.shader.hash.as_str()).unwrap_or("unknown"),
+                layer = self.miss_layer(p),
+                "opaque reflection replacement unavailable; running the original ray-miss shader"
+            );
+        });
+        false
+    }
+
     pub(in crate::Graphics::Commands::Draw) fn find_miss_uav(
         &self,
         p: &HostPipeline,
@@ -441,10 +462,14 @@ impl State {
             let host = crate::Graphics::Resource::host_resource(resource as This)?;
             // SAFETY: live D3D12 resource.
             let desc = unsafe { host.GetDesc() };
-            if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc.Format.0 != 26 {
+            let mip_slice = match uav_desc {
+                Some(words) if words[1] == 4 => words[4],
+                Some(_) => return None,
+                None => 0,
+            };
+            if !crate::Graphics::ReflectFast::supports_reflection_uav(&desc, mip_slice) {
                 return None;
             }
-            let mip_slice = uav_desc.map_or(0, |w| if w[1] == 4 { w[4] } else { 0 });
             Some((resource, mip_slice))
         };
 
@@ -500,16 +525,7 @@ impl State {
 
         // SAFETY: live D3D12 resource.
         let desc = unsafe { tex.GetDesc() };
-        if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            || desc.Format.0 != 26
-            || desc.SampleDesc.Count != 1
-            || !desc
-                .Flags
-                .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
-            || desc.Width == 0
-            || desc.Height == 0
-            || mip_slice >= u32::from(desc.MipLevels)
-        {
+        if !crate::Graphics::ReflectFast::supports_reflection_uav(&desc, mip_slice) {
             return None;
         }
 
