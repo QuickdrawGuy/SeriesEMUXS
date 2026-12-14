@@ -14,13 +14,15 @@ Keep `victory.exe` in the runner's writable installation folder. Moving it alone
 
 ## Original behavior
 
-The launcher, saved settings, hardware presets, dependencies and lockfile are unchanged. The only changes under `Source/` are the three RT-off lighting policy helpers in `RtShadowHashesTable.rs` and their tests in `Ambient/Tests.rs`. The preservation checker pins both complete modified files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+The launcher, saved settings, hardware presets, dependencies and lockfile are unchanged. Changes under `Source/` are restricted to the reviewed RT-off lighting policies, opaque reflection-output initialization and validation, command handling, and their tests. The preservation checker pins all seven modified source files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
 
 ## RT-off lighting correction
 
 When hardware ray tracing is disabled, the indoor bloom correction and the known RT traced-shadow skip now default to enabled, and the opaque ray-miss pass defaults to skipped. This activates the existing room-light limits, reflection luminance clamp, and GPU-readiness guards instead of adding a global brightness adjustment. Hardware RT behavior is unchanged: these two corrections stay disabled and the ray-miss pass remains enabled. The existing alpha, water and unknown-layer exclusions are preserved.
 
 The helpers retain their explicit true/false parsing, including case-insensitive on/off and yes/no; an absent or invalid value uses the corrected defaults. The original launcher currently calls these helpers without raw overrides, so no new environment variable or launcher setting is introduced.
+
+When skipping the opaque ray-miss pass, the runner now clears its compatible R11G11B10_FLOAT radiance output instead of leaving stale data for later reflection passes. The clear is ordered against earlier and later GPU work with UAV barriers. Direct and indirect command paths share the replacement logic and run the original shader if replacement is unavailable; the warning includes the shader hash and layer. Unsupported formats, arrays, MSAA views and out-of-range mip levels are rejected. Water, alpha and unknown layers retain their existing behavior. The change targets unstable or excessively bright material reflections; it does not change cinematic depth of field, upscaler settings or texture quality.
 
 Update/build the runner in XSEmu, fully stop the running game and SeriesEmu, then relaunch. The affected passes are selected at command dispatch or compiled afresh in memory, so existing translated game shaders remain valid; no shader-cache deletion or fresh preload is required. Automated tests cover the policies, RT gating, opaque-layer scope, and compilation of the legacy, custom and corrected-default ambient HLSL variants. Visual confirmation still requires replaying the affected scene on the user's GPU.
 
