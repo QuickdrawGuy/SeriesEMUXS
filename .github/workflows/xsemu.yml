@@ -25,6 +25,8 @@ jobs:
         run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib Graphics::Commands::Draw::ReflectAmbientTests -- --test-threads=1
       - name: Test reflection clear policies and shaders
         run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib Graphics::Pipelines::ReflectFast::Tests -- --test-threads=1
+      - name: Test bounded automatic diagnostics
+        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib System::Logging -- --test-threads=1
       - name: Build using XSEmu's exact command
         run: cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target -p victory --bin victory
       - name: Test settings, paths, packaging, and process lifetime
