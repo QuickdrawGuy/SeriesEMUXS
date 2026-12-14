@@ -54,7 +54,7 @@ fn main() {
         }
         flags.push_str(&arg);
     }
-    println!("cargo:warning=Building SeriesEmu's unchanged source and original launcher");
+    println!("cargo:warning=Building SeriesEmu with the RT-off lighting correction and original launcher");
     let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(root.join("Source"))
         .args([
