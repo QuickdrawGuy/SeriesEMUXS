@@ -7,10 +7,15 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "ede6f8e205eb64d72c0514bd93311b913de28e45"
 
-# Only the developer-recommended RT-off defaults and their regression tests
+# Only the reviewed RT-off lighting and reflection-output fixes and tests
 # differ from v1.6. Pin their complete LF-normalized contents; every other
 # upstream file must still match the original source snapshot.
 REVIEWED_PATCHES = {
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/HeapBuffers.rs": "fffc0145a03487d009b3e1c663323cc143e41fc554447436896b850dc9822880",
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/StateMethods.rs": "5fc41df1865e827a8264535974e8621ba39b3375f53a07d99da0b9ef75a756f4",
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/FastPassMethods.rs": "336a78d9428a0e1bd9bb5d26e11ae8f3121c2f85607fc6ef11dd39a516ab9328",
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/SourceTable.rs": "256260fd7749d6e04776885953702a9d8921f0f908f355cb879a30c83824b7c6",
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/Tests.rs": "f1a98d10ab356634d55a0b896e74198dd45b2edac392df594f2489b3aac28135",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/RtShadowHashesTable.rs": "46b643bcb2999ecf42fed98c322632d81dbf8bdb5eb91d7d341394b3f3223cc9",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/Tests.rs": "acc92fc970b7aa492d4baa5fc312558619de55a37d53fe5e90ab3dc1bda7bcd4",
 }
