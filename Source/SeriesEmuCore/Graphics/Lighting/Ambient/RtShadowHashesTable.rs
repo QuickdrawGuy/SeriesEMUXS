@@ -276,7 +276,7 @@ pub(crate) fn indoor_bloom_fix() -> bool {
 }
 
 pub(in crate::Graphics::Lighting::Ambient) fn indoor_bloom_fix_from(fix: Option<&OsStr>, hw_rt: bool) -> bool {
-    !hw_rt && opt_bool(fix, false)
+    !hw_rt && opt_bool(fix, true)
 }
 
 pub(crate) fn rt_shadow_skip() -> bool {
@@ -296,7 +296,7 @@ pub(crate) fn rt_shadow_skip() -> bool {
 }
 
 pub(in crate::Graphics::Lighting::Ambient) fn rt_shadow_skip_from(raw: Option<&OsStr>, hw_rt: bool) -> bool {
-    !hw_rt && opt_bool(raw, false)
+    !hw_rt && opt_bool(raw, true)
 }
 
 pub(crate) fn raymiss_keep() -> bool {
@@ -313,18 +313,7 @@ pub(in crate::Graphics::Lighting::Ambient) fn raymiss_keep_from(raw: Option<&OsS
     if hw_rt {
         return true;
     }
-    match raw.and_then(|v| v.to_str()).map(str::trim) {
-        Some(v)
-            if v == "0"
-                || v.eq_ignore_ascii_case("false")
-                || v.eq_ignore_ascii_case("off")
-                || v.eq_ignore_ascii_case("no")
-                || v.eq_ignore_ascii_case("rt") =>
-        {
-            false
-        }
-        _ => true,
-    }
+    opt_bool(raw, false)
 }
 
 pub(crate) fn fast() -> bool {
