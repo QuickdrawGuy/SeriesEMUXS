@@ -35,6 +35,10 @@ pub enum LaunchOption
     Reflex,
     /// Sharpening of the upscaled picture, 0 (off) to 1.
     Sharpening,
+    /// Toggleable Debug & Diagnostics Mode: "1" on, "0" off (default).
+    DebugMode,
+    /// Optional D3D12 GPU-Based Validation (Slow): "1" on, "0" off (default).
+    GpuBasedValidation,
 }
 
 static TABLE: RwLock<Option<HashMap<LaunchOption, String>>> = RwLock::new(None);
@@ -69,4 +73,16 @@ pub fn VarOs(option: LaunchOption) -> Option<OsString>
 pub fn LocalAppData() -> Option<OsString>
 {
     std::env::var_os("LOCALAPPDATA")
+}
+
+/// Snapshot of all configured launch options for diagnostics.
+pub fn Snapshot() -> Vec<(String, String)>
+{
+    let table = TABLE.read().unwrap_or_else(|e| e.into_inner());
+    let mut rows: Vec<(String, String)> = table
+        .as_ref()
+        .map(|t| t.iter().map(|(k, v)| (format!("{k:?}"), v.clone())).collect())
+        .unwrap_or_default();
+    rows.sort_by(|a, b| a.0.cmp(&b.0));
+    rows
 }

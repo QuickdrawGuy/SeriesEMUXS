@@ -197,6 +197,7 @@ pub(in crate::Graphics::Lighting::Ambient) struct Specular {
     pub(in crate::Graphics::Lighting::Ambient) cap: f32,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(in crate::Graphics::Lighting::Ambient) fn parse_specular(set: &str) -> Option<Specular> {
     let mut parts = set
         .split(',')
@@ -211,15 +212,20 @@ pub(in crate::Graphics::Lighting::Ambient) fn parse_specular(set: &str) -> Optio
     Some(Specular { share, sky, cap })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn specular() -> Option<Specular> {
+pub(in crate::Graphics::Lighting::Ambient) fn specular() -> Option<Specular>
+{
     static SET: OnceLock<Option<Specular>> = OnceLock::new();
     *SET.get_or_init(|| {
-        if crate::ShaderIr::Emit::hw_rt() {
+        if crate::ShaderIr::Emit::hw_rt()
+        {
             return None;
         }
-        None::<String>
-            .as_deref()
-            .and_then(parse_specular)
+        /*Enable directional screen-space reflection stand-in in RT-OFF (replaces glowing orange RT ray-miss sky bleed on indoor glass/walls with physically oriented room reflections).*/
+        Some(Specular {
+            share: 0.8,
+            sky: 0.15,
+            cap: 1.5,
+        })
     })
 }
 
@@ -295,8 +301,10 @@ pub(crate) fn rt_shadow_skip() -> bool {
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn rt_shadow_skip_from(raw: Option<&OsStr>, hw_rt: bool) -> bool {
-    !hw_rt && opt_bool(raw, false)
+pub(in crate::Graphics::Lighting::Ambient) fn rt_shadow_skip_from(raw: Option<&OsStr>, hw_rt: bool) -> bool
+{
+    /*Skip the 34 hardware-RT traced-shadow compute shaders when RT is off to stop neon/wall shadow flicker.*/
+    !hw_rt && opt_bool(raw, true)
 }
 
 pub(crate) fn raymiss_keep() -> bool {
@@ -313,18 +321,7 @@ pub(in crate::Graphics::Lighting::Ambient) fn raymiss_keep_from(raw: Option<&OsS
     if hw_rt {
         return true;
     }
-    match raw.and_then(|v| v.to_str()).map(str::trim) {
-        Some(v)
-            if v == "0"
-                || v.eq_ignore_ascii_case("false")
-                || v.eq_ignore_ascii_case("off")
-                || v.eq_ignore_ascii_case("no")
-                || v.eq_ignore_ascii_case("rt") =>
-        {
-            false
-        }
-        _ => true,
-    }
+    opt_bool(raw, false)
 }
 
 pub(crate) fn fast() -> bool {
@@ -380,14 +377,17 @@ pub(in crate::Graphics::Lighting::Ambient) fn miss_params(specular: Option<Specu
     Some((share, if force_zero_sky { 0.0 } else { sky }, cap))
 }
 
-pub(crate) fn guard() -> bool {
+pub(crate) fn guard() -> bool
+{
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
+        /*Always guard ambient passes on GPU readiness so scene cuts never read uninitialized probe buffers.*/
         let on = opt_bool(
             None::<OsString>.as_deref(),
-            indoor_bloom_fix(),
+            true,
         );
-        if on {
+        if on
+        {
             tracing::info!("ambient lighting guarded on GPU readiness");
         }
         on
@@ -425,9 +425,9 @@ pub(in crate::Graphics::Lighting::Ambient) fn hold() -> f32 {
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn hold_from(raw: Option<&str>, indoor_bloom_fix: bool) -> f32 {
-    let def = if indoor_bloom_fix { 0.5 } else { 0.0 };
-    opt_pos_f32(raw, def, 0.9)
+pub(in crate::Graphics::Lighting::Ambient) fn hold_from(raw: Option<&str>, _indoor_bloom_fix: bool) -> f32 {
+    /*Keep 0.5 temporal room-mean hold on by default to prevent non-RT lighting flicker without enabling INDOOR_BLOOM_CAP/air_room black specks.*/
+    opt_pos_f32(raw, 0.5, 0.9)
 }
 
 pub(in crate::Graphics::Lighting::Ambient) fn alpha() -> f32 {
@@ -447,11 +447,14 @@ pub(in crate::Graphics::Lighting::Ambient) fn alpha() -> f32 {
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn alpha_from(raw: Option<&str>, hw_rt: bool) -> f32 {
-    if hw_rt {
+pub(in crate::Graphics::Lighting::Ambient) fn alpha_from(raw: Option<&str>, hw_rt: bool) -> f32
+{
+    if hw_rt
+    {
         return 0.0;
     }
-    opt_pos_f32(raw, 0.0, 16.0)
+    /*Sanitize translucent/alpha-tested volume froxels (CS_SpatialFilterAlpha) in RT-OFF to stop black blocks over foliage and windows.*/
+    opt_pos_f32(raw, 2.0, 16.0)
 }
 
 pub(in crate::Graphics::Lighting::Ambient) fn reflect_cap() -> f32 {
@@ -464,9 +467,10 @@ pub(in crate::Graphics::Lighting::Ambient) fn reflect_cap() -> f32 {
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn reflect_cap_from(raw: Option<&str>, indoor_bloom_fix: bool) -> f32 {
-    let def = if indoor_bloom_fix { 3.0 } else { 0.0 };
-    opt_pos_f32(raw, def, 16.0)
+pub(in crate::Graphics::Lighting::Ambient) fn reflect_cap_from(raw: Option<&str>, _indoor_bloom_fix: bool) -> f32
+{
+    /*Tighten RT-OFF reflection history cap (1.2) to reduce warm/reddish reflection tint on matte walls and floors.*/
+    opt_pos_f32(raw, 1.2, 16.0)
 }
 
 pub(in crate::Graphics::Lighting::Ambient) fn most() -> f32 {
@@ -491,20 +495,24 @@ pub(in crate::Graphics::Lighting::Ambient) fn most_from(raw: Option<&str>, indoo
     }
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn once() -> bool {
+pub(in crate::Graphics::Lighting::Ambient) fn once() -> bool
+{
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
+        /*Always exclude the stand-in's own light from keep() to prevent bright/dark feedback oscillation in non-RT.*/
         opt_bool(
             None::<OsString>.as_deref(),
-            indoor_bloom_fix(),
+            true,
         )
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn air() -> f32 {
+pub(in crate::Graphics::Lighting::Ambient) fn air() -> f32
+{
     static SET: OnceLock<f32> = OnceLock::new();
     *SET.get_or_init(|| {
-        let def = if indoor_bloom_fix() { 1.5 } else { 0.0 };
+        /*Cap RT-OFF volumetric inscattering blowout in foggy interiors and bright windows without darkening rooms.*/
+        let def = if indoor_bloom_fix() { 1.5 } else { 1.8 };
         opt_pos_f32(
             None::<String>.as_deref(),
             def,

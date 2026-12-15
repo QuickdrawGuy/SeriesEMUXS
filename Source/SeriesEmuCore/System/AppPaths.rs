@@ -49,6 +49,12 @@ pub fn CrashDir() -> Option<PathBuf>
     Root().map(|root| root.join("crash"))
 }
 
+/// `logs\`: debug & diagnostics session folders.
+pub fn LogsDir() -> Option<PathBuf>
+{
+    Root().map(|root| root.join("logs"))
+}
+
 /// A file in `config\`.
 pub fn ConfigFile(name: &str) -> Option<PathBuf>
 {

@@ -340,9 +340,11 @@ impl Host {
         use crate::Graphics::SubmitZones::part;
         let p = part(4);
         let pieces = crate::Graphics::Pieces::take();
-        if !pieces.is_empty() {
+        if !pieces.is_empty()
+        {
             crate::Graphics::Sparse::send(self);
             self.copies_behind_tiles();
+            self.copies_behind_graphics();
         }
         drop(p);
         let p = part(5);

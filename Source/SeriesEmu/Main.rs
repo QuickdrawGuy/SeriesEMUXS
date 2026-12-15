@@ -53,6 +53,10 @@ enum Command {
         stream_budget: Option<u64>,
         #[arg(long)]
         card_budget: Option<u64>,
+        #[arg(long)]
+        debug_mode: bool,
+        #[arg(long)]
+        gpu_validation: bool,
         #[arg(last = true)]
         title_args: Vec<String>,
     },
@@ -115,8 +119,27 @@ fn main() -> Result<()> {
             series_s,
             stream_budget,
             card_budget,
+            debug_mode,
+            gpu_validation,
             title_args,
         } => {
+            if debug_mode {
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::DebugMode,
+                    "1",
+                );
+            }
+            if gpu_validation {
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::DebugMode,
+                    "1",
+                );
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::GpuBasedValidation,
+                    "1",
+                );
+            }
+            SeriesEmuCore::System::DebugMode::init();
             // The game process runs at high priority.
             #[cfg(windows)]
             {
@@ -156,5 +179,6 @@ fn main() -> Result<()> {
         } => Warmup::run(jobs, again, used, all),
     };
 
+    SeriesEmuCore::System::DebugMode::shutdown();
     result
 }

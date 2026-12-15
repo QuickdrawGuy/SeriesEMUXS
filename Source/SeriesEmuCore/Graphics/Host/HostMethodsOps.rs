@@ -155,6 +155,23 @@ impl Host {
             } else {
                 crate::Graphics::Barriers::ACCESS_SHADER_RESOURCE
             };
+            /*Run the GPU HDR NaN/Inf sanitizer on native mode (Upscaler = Off) before present copy.*/
+            if !crate::Graphics::Dlss::wanted()
+            {
+                let (to_uav, from_uav) = crate::Graphics::Barriers::bracket(
+                    shown,
+                    crate::Graphics::Barriers::ACCESS_UNORDERED_ACCESS,
+                );
+                crate::Graphics::Barriers::record_textures(list, &to_uav);
+                let _ = crate::Graphics::Dlss::sanitize_host_texture(
+                    &self.device,
+                    list,
+                    texture,
+                    [width, height],
+                );
+                crate::Graphics::Barriers::record_textures(list, &from_uav);
+            }
+
             let (mut read, mut unread) = crate::Graphics::Barriers::bracket(shown, reads);
             for plane in &over {
                 let (there, from) = crate::Graphics::Barriers::bracket(

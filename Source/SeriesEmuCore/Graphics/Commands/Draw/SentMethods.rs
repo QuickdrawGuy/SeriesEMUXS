@@ -49,12 +49,16 @@ impl Picks {
             *span.to.entry(*to).or_default() += 1;
             self.views += 1;
         }
+        self.max_watch_len = self
+            .max_watch_len
+            .max(picked.watch.1.saturating_sub(picked.watch.0));
         self.by_watch.entry(picked.watch).or_default().insert(slot);
         self.slots.insert(slot, picked);
     }
 
 }
 
+#[allow(dead_code)]
 pub(in crate::Graphics::Commands::Draw) fn joined(mut ranges: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
     ranges.sort_unstable();
     let mut out: Vec<(u64, u64)> = Vec::with_capacity(ranges.len());

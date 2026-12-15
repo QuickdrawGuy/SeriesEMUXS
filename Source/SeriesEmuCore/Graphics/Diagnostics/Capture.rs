@@ -3,10 +3,11 @@ use std::path::PathBuf;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-pub(crate) fn folder() -> Option<&'static PathBuf> {
+pub(crate) fn folder() -> Option<&'static PathBuf>
+{
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOLDER
-        .get_or_init(|| None::<std::ffi::OsString>.map(PathBuf::from))
+        .get_or_init(|| crate::System::AppPaths::Root().map(|r| r.join("screenshots")))
         .as_ref()
 }
 
@@ -112,26 +113,36 @@ pub(crate) fn wanted(n: u64) -> bool {
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world =
         world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(every);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
+    folder().is_some() && (listed(n) || before_world || in_world)
 }
 
-pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
-    save_as(&format!("frame-{n}"), width, height, pitch, bgra, rows);
+pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8])
+{
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    save_as(&format!("screenshot_{secs}_f{n}"), width, height, pitch, bgra, rows);
 }
 
-fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
+fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8])
+{
     let Some(folder) = folder() else { return };
-    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+    let (w, h) = (width.max(1), height.max(1));
 
     let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
-    for y in 0..h as usize {
+    for y in 0..h as usize
+    {
         raw.push(0);
-        let row = &rows[(2 * y).min(height as usize - 1) * pitch..];
-        for x in 0..w as usize {
-            let p = &row[(2 * x).min(width as usize - 1) * 4..][..3];
-            if bgra {
+        let row = &rows[y.min(height as usize - 1) * pitch..];
+        for x in 0..w as usize
+        {
+            let p = &row[x.min(width as usize - 1) * 4..][..3];
+            if bgra
+            {
                 raw.extend([p[2], p[1], p[0]]);
-            } else {
+            }
+            else
+            {
                 raw.extend_from_slice(p);
             }
         }

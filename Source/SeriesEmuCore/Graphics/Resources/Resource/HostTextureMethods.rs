@@ -136,9 +136,15 @@ pub(in crate::Graphics::Resources::Resource) fn hosted(this: This, make: bool) -
     if r.desc.dimension == BUFFER {
         return None;
     }
+    if let Some(found) = r.host.fast.get() {
+        return Some(found.clone());
+    }
+    if !make || r.host.refused.load(Relaxed) {
+        return None;
+    }
     let mut made = r.host.made.lock().unwrap_or_else(|e| e.into_inner());
     if made.is_none() {
-        if !make || r.host.refused.load(Relaxed) {
+        if r.host.refused.load(Relaxed) {
             return None;
         }
         let clear = r
@@ -196,7 +202,9 @@ pub(in crate::Graphics::Resources::Resource) fn hosted(this: This, make: bool) -
         if r.host.evented.load(Relaxed) || r.host.locked.load(Relaxed) {
             crate::Graphics::TextureEvents::object_made(this, &host);
         }
-        *made = Some((host, twin));
+        let pair = (host, twin);
+        let _ = r.host.fast.set(pair.clone());
+        *made = Some(pair);
 
         crate::Graphics::Descriptor::texture_made(this as usize);
     }
@@ -422,9 +430,16 @@ pub(crate) fn host_resource<'a>(
     if this.is_null() {
         return None;
     }
+    let r = resource(this);
+    if r.desc.dimension == BUFFER {
+        return None;
+    }
+    if let Some((host, _)) = r.host.fast.get() {
+        // SAFETY: `r.host.fast` holds `HostTexture` for the lifetime of `Resource` (`this`).
+        return Some(unsafe { &*std::ptr::from_ref(&host.texture) });
+    }
     let (host, _) = hosted(this, true)?;
-    // SAFETY: the resource holds the host copy until the title releases it
-
+    // SAFETY: the resource holds the host copy until the title releases it.
     Some(unsafe { &*std::ptr::from_ref(&host.texture) })
 }
 

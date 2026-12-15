@@ -1,5 +1,59 @@
 use super::*;
 
+unsafe extern "system" fn d3d12_info_queue_callback(
+    _category: D3D12_MESSAGE_CATEGORY,
+    severity: D3D12_MESSAGE_SEVERITY,
+    id: D3D12_MESSAGE_ID,
+    description: windows::core::PCSTR,
+    _context: *mut std::ffi::c_void,
+)
+{
+    if !crate::System::DebugMode::is_enabled() || severity.0 > D3D12_MESSAGE_SEVERITY_WARNING.0
+    {
+        return;
+    }
+    let text = if description.is_null()
+    {
+        "<null>"
+    }
+    else
+    {
+        // SAFETY: D3D12 passes a NUL-terminated ASCII/UTF-8 message pointer.
+        unsafe { std::ffi::CStr::from_ptr(description.0.cast()) }
+            .to_str()
+            .unwrap_or("<non-utf8>")
+    };
+    crate::System::DebugMode::log_d3d12(id.0, severity.0, text);
+}
+
+fn sample_vram_telemetry() -> crate::System::DebugMode::VramSample
+{
+    const MB: f64 = 1024.0 * 1024.0;
+    let figs = crate::Graphics::CardMemory::figures();
+    let (ded, bud, shared) = figs.map_or((0.0, 0.0, 0.0), |f| {
+        (f.used as f64 / MB, f.budget as f64 / MB, f.system as f64 / MB)
+    });
+    let (process_ram_mb, process_commit_mb) = crate::System::DebugMode::query_process_ram_mb();
+    let [streamed, single] = crate::Graphics::TextureHeap::bytes().unwrap_or([0, 0]);
+    let pool_bytes = crate::Graphics::PoolHeap::heap_bytes();
+    let (kept_bytes, kept_count) = crate::Graphics::Mips::kept_stats();
+    let (uma_windows, uma_bytes) = crate::Graphics::Uma::stats();
+    crate::System::DebugMode::VramSample {
+        dedicated_vram_mb: ded,
+        vram_budget_mb: bud,
+        shared_vram_mb: shared,
+        process_ram_mb,
+        process_commit_mb,
+        streamed_tex_mb: streamed as f64 / MB,
+        single_heaps_mb: single as f64 / MB,
+        pool_heap_mb: pool_bytes as f64 / MB,
+        kept_mips_mb: kept_bytes as f64 / MB,
+        kept_dropped_count: kept_count,
+        uma_windows,
+        uma_mapped_mb: uma_bytes as f64 / MB,
+    }
+}
+
 pub(in crate::Graphics::Host) fn card_clock_watch(clock: &'static CardClock, queue: usize) {
     // SAFETY: a plain event of our own.
     let Ok(event) = (unsafe { CreateEventW(None, false, false, None) }) else {
@@ -238,6 +292,9 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         }
     }
     tracing::error!("{text}");
+    if crate::System::DebugMode::is_enabled() {
+        crate::System::DebugMode::log_dred_report(&text);
+    }
 
 
     if removed && let Some(config) = vkd3d_reports_faults() {
@@ -284,17 +341,25 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
 
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
-        let debug = None::<std::ffi::OsString>.is_some();
+        let debug = crate::System::DebugMode::is_enabled();
         if debug {
             let mut layer: Option<ID3D12Debug> = None;
             match D3D12GetDebugInterface(&mut layer) {
-                Ok(()) => layer.iter().for_each(|l| l.EnableDebugLayer()),
+                Ok(()) => {
+                    layer.iter().for_each(|l| l.EnableDebugLayer());
+                    crate::System::DebugMode::log_session("INFO", "D3D12 Debug Layer enabled");
+                }
                 Err(e) => {
-                    tracing::warn!(error = %e, "D3D12 debug layer: not available")
+                    tracing::warn!(error = %e, "D3D12 debug layer: not available");
+                    let msg = format!(
+                        "D3D12 Debug Layer unavailable: {e} (Install Windows optional feature 'Graphics Tools' via: DISM /Online /Add-Capability /CapabilityName:Tools.Graphics.DirectX~~~~0.0.1.0)"
+                    );
+                    crate::System::DebugMode::log_session("WARN", &msg);
+                    crate::System::DebugMode::log_d3d12(0, 2, &msg);
                 }
             }
 
-            if None::<std::ffi::OsString>.is_some()
+            if crate::System::DebugMode::gpu_validation_enabled()
                 && let Some(l) = &layer
             {
                 if let Ok(d1) = l.cast::<ID3D12Debug1>() {
@@ -306,6 +371,7 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
                     );
                 }
                 tracing::debug!("D3D12 debug layer: GPU-based validation on");
+                crate::System::DebugMode::log_session("INFO", "D3D12 GPU-Based Validation enabled");
             }
         }
 
@@ -316,6 +382,12 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
             {
                 dred.SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
                 dred.SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                if debug {
+                    crate::System::DebugMode::log_session(
+                        "INFO",
+                        "D3D12 DRED enabled (AutoBreadcrumbs + PageFault)",
+                    );
+                }
             }
         }
         let (device, selected_adapter) = crate::Graphics::Device::create_host_device()?;
@@ -344,6 +416,34 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
             );
             crate::ShaderIr::Emit::set_host_max_wave(o1.WaveLaneCountMax);
         }
+        if debug {
+            if let Some(a) = selected_adapter.as_ref() {
+                crate::System::DebugMode::append_system_info(&format!(
+                    "GPU Adapter: {} (VRAM={} MB, WaveLanes={}..={})",
+                    a.name,
+                    a.dedicated_bytes >> 20,
+                    o1.WaveLaneCountMin,
+                    o1.WaveLaneCountMax
+                ));
+            }
+            if let Ok(iq1) = device.cast::<ID3D12InfoQueue1>() {
+                let mut cookie: u32 = 0;
+                if iq1
+                    .RegisterMessageCallback(
+                        Some(d3d12_info_queue_callback),
+                        D3D12_MESSAGE_CALLBACK_FLAG_NONE,
+                        std::ptr::null_mut(),
+                        &mut cookie,
+                    )
+                    .is_ok()
+                {
+                    crate::System::DebugMode::log_session(
+                        "INFO",
+                        "D3D12 ID3D12InfoQueue1 live callback registered",
+                    );
+                }
+            }
+        }
         let messages = debug
             .then(|| device.cast::<ID3D12InfoQueue>().ok())
             .flatten();
@@ -370,6 +470,9 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
             .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter3>(device.GetAdapterLuid()))
             .ok();
         tracing::info!("host device: D3D12 device made");
+        if debug {
+            crate::System::DebugMode::register_vram_sampler(sample_vram_telemetry);
+        }
         Ok(Host {
             device,
             queues: [queue, compute],

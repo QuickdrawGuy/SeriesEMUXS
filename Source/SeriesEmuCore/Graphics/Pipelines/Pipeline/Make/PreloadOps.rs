@@ -168,32 +168,58 @@ pub fn preload(opts: PreloadOptions) -> Result<PreloadReport, String> {
     let failed_count = AtomicUsize::new(0);
     let initial_done = warm_hits + skipped_left_out;
 
-    if !compile_work.is_empty() {
-        let phase1_began = Instant::now();
-        let pretranslated = pretranslate_unique_shaders(&compile_work, workers, |_| false);
-        if pretranslated > 0 {
-            println!(
-                "[preload] pre-translated {pretranslated} unique shaders in {:.1}s",
-                phase1_began.elapsed().as_secs_f64()
-            );
-        }
-
+    if !compile_work.is_empty()
+    {
+        let high_ram_host = host_memory_status()
+            .is_some_and(|(total, _, _)| total >= (20 << 30));
         let chunks = build_grouped_lpt_chunks(compile_work, LPT_GROUP_CHUNK_MAX);
         let next_chunk = AtomicUsize::new(0);
         let done_count = AtomicUsize::new(initial_done);
         let progress_done = (Mutex::new(false), Condvar::new());
 
+        /*Overlap Rust IR translation with D3D12 driver PSO compilation instead of blocking behind a two-phase barrier.*/
+        let flat_for_pretranslate: Vec<Arc<Pending>> = chunks
+            .iter()
+            .flat_map(|c| c.iter().cloned())
+            .collect();
+        let pretranslate_threads = if workers >= 4
+        {
+            (workers / 3).clamp(1, 4)
+        }
+        else
+        {
+            1
+        };
+
         std::thread::scope(|s| {
+            let pretranslate_handle = s.spawn(|| {
+                let phase1_began = Instant::now();
+                let pretranslated = pretranslate_unique_shaders(
+                    &flat_for_pretranslate,
+                    pretranslate_threads,
+                    |_| false,
+                );
+                if pretranslated > 0
+                {
+                    println!(
+                        "[preload] translated {pretranslated} unique shaders concurrently in {:.1}s",
+                        phase1_began.elapsed().as_secs_f64()
+                    );
+                }
+            });
+
             let progress_handle = s.spawn(|| {
                 let mut last_done = initial_done;
                 let mut done_guard = progress_done.0.lock().unwrap_or_else(|e| e.into_inner());
-                while !*done_guard {
+                while !*done_guard
+                {
                     let (guard, _) = progress_done
                         .1
                         .wait_timeout(done_guard, Duration::from_millis(500))
                         .unwrap_or_else(|e| e.into_inner());
                     done_guard = guard;
-                    if *done_guard {
+                    if *done_guard
+                    {
                         break;
                     }
                     let done = done_count.load(Ordering::Relaxed);
@@ -204,13 +230,16 @@ pub fn preload(opts: PreloadOptions) -> Result<PreloadReport, String> {
                     let compiled = (super::super::Blobs::MADE.load(Ordering::Relaxed) as usize)
                         .saturating_sub(base_made);
                     let failed = failed_count.load(Ordering::Relaxed);
-                    let pct = if total == 0 {
+                    let pct = if total == 0
+                    {
                         100.0
-                    } else {
+                    }
+                    else
+                    {
                         (done as f64 / total as f64) * 100.0
                     };
                     let elapsed = began.elapsed().as_secs_f64().max(0.001);
-                    let rate = (done.saturating_sub(last_done)) as f64 / 2.0;
+                    let rate = (done.saturating_sub(last_done)) as f64 / 0.5;
                     last_done = done;
                     println!(
                         "[preload] {done} / {total} ({pct:.1}%) | cached: {cached} | compiled: {compiled} | failed: {failed} | {rate:.1}/s | {elapsed:.0}s"
@@ -219,17 +248,27 @@ pub fn preload(opts: PreloadOptions) -> Result<PreloadReport, String> {
             });
 
             let mut handles = Vec::with_capacity(workers);
-            for _ in 0..workers {
+            for _ in 0..workers
+            {
                 handles.push(s.spawn(|| {
-                    loop {
+                    let mut local_count = 0usize;
+                    loop
+                    {
                         let ci = next_chunk.fetch_add(1, Ordering::Relaxed);
                         let Some(chunk) = chunks.get(ci) else { break };
-                        for p in chunk {
-                            pace_worker_compile();
+                        for p in chunk
+                        {
+                            /*Skip per-PSO sleep pacing on >=20 GiB hosts during offline prewarm; sample every 32 PSOs on tighter RAM.*/
+                            if !high_ram_host && (local_count & 31) == 0
+                            {
+                                pace_worker_compile();
+                            }
+                            local_count += 1;
                             BUSY.fetch_add(1, Ordering::Relaxed);
                             let (ok, passed) =
                                 super::super::Blobs::unless_on_disk_all(!opts.force, true, || {
-                                    match &p.base {
+                                    match &p.base
+                                    {
                                         None => HostPipeline::preload_one(
                                             &p.shaders,
                                             p.graphics.as_deref(),
@@ -245,7 +284,8 @@ pub fn preload(opts: PreloadOptions) -> Result<PreloadReport, String> {
                                     }
                                 });
                             BUSY.fetch_sub(1, Ordering::Relaxed);
-                            if !passed && !ok {
+                            if !passed && !ok
+                            {
                                 failed_count.fetch_add(1, Ordering::Relaxed);
                             }
                             done_count.fetch_add(1, Ordering::Relaxed);
@@ -253,9 +293,11 @@ pub fn preload(opts: PreloadOptions) -> Result<PreloadReport, String> {
                     }
                 }));
             }
-            for h in handles {
+            for h in handles
+            {
                 let _ = h.join();
             }
+            let _ = pretranslate_handle.join();
             *progress_done.0.lock().unwrap_or_else(|e| e.into_inner()) = true;
             progress_done.1.notify_all();
             let _ = progress_handle.join();

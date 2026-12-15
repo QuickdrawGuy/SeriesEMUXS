@@ -161,20 +161,31 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_copies(
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         Class::Positions,
     );
-    let pool = match &sparse {
+    let (pool, effective_size) = match &sparse {
         Some(s) => {
             crate::Graphics::Host::note_buffer(WHAT, s.resource(), size);
-            s.resource().clone()
+            (s.resource().clone(), size)
         }
         None => {
             crate::Graphics::Sparse::whole(Class::Positions);
-            buffer(size, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, WHAT)?
+            let small_vram = crate::Graphics::Host::host()
+                .and_then(|h| h.dedicated_vram_mb())
+                .is_some_and(|mb| mb <= 8192);
+            let fallback_size = if small_vram {
+                size.min(256 << 20)
+            } else {
+                size
+            };
+            (
+                buffer(fallback_size, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, WHAT)?,
+                fallback_size,
+            )
         }
     };
     crate::Graphics::Host::name(&pool, || "host ray tracing: the positions' pool".into());
     // SAFETY: live D3D12 buffer.
     let gpu = unsafe { pool.GetGPUVirtualAddress() };
-    *ranges() = Some(Pool::new(size, sparse));
+    *ranges() = Some(Pool::new(effective_size, sparse));
     Some(Copies {
         _pool: pool,
         gpu,

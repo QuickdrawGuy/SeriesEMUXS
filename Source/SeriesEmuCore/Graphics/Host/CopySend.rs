@@ -112,6 +112,7 @@ impl Host {
         }
         crate::Graphics::Sparse::send(self);
         self.copies_behind_tiles();
+        self.copies_behind_graphics();
         self.copy_send(number, &copies);
         crate::Graphics::Pieces::sent(&copies);
 

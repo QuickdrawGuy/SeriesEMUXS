@@ -194,6 +194,25 @@ pub(crate) fn refused() {
     COUNT[REFUSED].fetch_add(1, Ordering::Relaxed);
 }
 
+pub(crate) fn heap_bytes() -> u64
+{
+    let state = read_state();
+    let Some(s) = state.as_ref() else
+    {
+        return 0;
+    };
+    let mut total = 0u64;
+    for layout in &s.layouts
+    {
+        for h in &layout.heaps
+        {
+            // SAFETY: live D3D12 heap; GetDesc is a plain read.
+            total = total.saturating_add(unsafe { h.GetDesc() }.SizeInBytes);
+        }
+    }
+    total
+}
+
 pub(crate) fn hold(resource: &ID3D12Resource, heap: &ID3D12Heap) -> bool {
     const KEY: GUID = GUID::from_u128(0x8e0b2f64_6c1d_4e57_9a33_51d0c7a4e2b9);
     // SAFETY: valid live COM objects; D3D12 retains a reference to `heap` on `resource`.
@@ -430,6 +449,7 @@ fn lay_out(
         size: u64,
         alignment: u64,
         heap: usize,
+        #[allow(dead_code)]
         mapped: u64,
     }
 
@@ -509,8 +529,10 @@ fn lay_out(
         let (size, alignment) = if m.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER {
             (m.desc.Width.next_multiple_of(PAGE as u64), PAGE as u64)
         } else {
+            let mut query_desc = m.desc;
+            query_desc.Alignment = safe_texture_alignment(&query_desc);
             // SAFETY: plain allocation query on a live D3D12 device.
-            let info = unsafe { host.device.GetResourceAllocationInfo(0, &[m.desc]) };
+            let info = unsafe { host.device.GetResourceAllocationInfo(0, &[query_desc]) };
             if info.SizeInBytes == u64::MAX || info.Alignment == 0 {
                 continue;
             }
@@ -586,7 +608,7 @@ fn lay_out(
     // other the title still used (coloured lines at edges and the water's edge, blotches in
     // reflections on paint, glass and floors); neighbours that only touch at a page edge
     // share no bytes and are placed side by side.
-   let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
+    let mut peers: Vec<Vec<(usize, u64)>> = vec![Vec::new(); ones.len()];
     for (&(later, earlier), &common) in &pair_common {
         let (a, b) = (&ones[later], &ones[earlier]);
         let buffers = a.desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER
@@ -594,11 +616,19 @@ fn lay_out(
         let textures = a.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
             && b.desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER;
         let min_mapped = a.mapped.min(b.mapped);
-        // Allow full or majority temporal overlap between textures (RT/DS + UAV),
-        // blocking small partial overlaps that corrupt swizzled reflection buffers.
-        let safe_alias = textures && common > 0 && common * 2 >= min_mapped && min_mapped >= (256 << 10);
+        /*Allow plain buffers, identical descriptors, and majority-overlapping transient textures (>=50% of smaller resource, >=256 KB) to share the same pool heap; blocks small partial overlaps while keeping PoolHeap at ~647 MB instead of ~1.4 GB.*/
+        let safe_alias =
+            textures && common > 0 && common * 2 >= min_mapped && min_mapped >= (256 << 10);
         if buffers || same(&a.desc, &b.desc) || safe_alias {
             peers[later].push((earlier, u64::MAX));
+            crate::System::DebugMode::record_pool_alias(true, false);
+        } else {
+            let rt_or_ds = textures
+                && ((a.desc.Flags.0 | b.desc.Flags.0)
+                    & (D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET.0
+                        | D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL.0))
+                    != 0;
+            crate::System::DebugMode::record_pool_alias(false, rt_or_ds);
         }
     }
     for list in &mut peers {
@@ -709,15 +739,36 @@ fn lay_out(
     })
 }
 
+/*Clamp 4 KB small alignment to 0 (64 KB default) on textures whose top mip can exceed 64 KB (fixes D3D12 WARNING ID=1380).*/
+#[inline]
+fn safe_texture_alignment(desc: &D3D12_RESOURCE_DESC) -> u64
+{
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_BUFFER
+        && desc.Alignment == 4096
+        && (desc.SampleDesc.Count > 1
+            || desc.DepthOrArraySize > 1
+            || desc.Width > 256
+            || desc.Height > 256
+            || desc.Width.saturating_mul(u64::from(desc.Height)) > 128 * 128)
+    {
+        0
+    }
+    else
+    {
+        desc.Alignment
+    }
+}
+
 fn castable_info(
     device: &ID3D12Device12,
     desc: &D3D12_RESOURCE_DESC,
     casts: &[u32],
     format_scratch: &mut Vec<DXGI_FORMAT>,
 ) -> Option<(u64, u64)> {
+    let alignment = safe_texture_alignment(desc);
     let desc1 = D3D12_RESOURCE_DESC1 {
         Dimension: desc.Dimension,
-        Alignment: desc.Alignment,
+        Alignment: alignment,
         Width: desc.Width,
         Height: desc.Height,
         DepthOrArraySize: desc.DepthOrArraySize,

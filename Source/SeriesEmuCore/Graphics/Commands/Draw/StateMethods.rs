@@ -67,6 +67,7 @@ impl State {
             unsafe {
                 list.list
                     .DrawIndexedInstanced(indices, instances, first, base, first_instance);
+                crate::System::DebugMode::record_draw();
             }
             DRAWN.fetch_add(1, Ordering::Relaxed);
             self.queried(list, true);

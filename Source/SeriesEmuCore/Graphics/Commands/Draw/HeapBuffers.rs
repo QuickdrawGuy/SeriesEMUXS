@@ -34,124 +34,188 @@ fn heap_buffers_frame_pass(
     let started = std::time::Instant::now();
     let _phase = crate::Graphics::VmCalls::enter(crate::Graphics::VmCalls::Phase::HeapPass);
 
-    let (slots_len, views, mut spans) = {
-        let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
-        let picks = kept
-            .get_or_insert_with(Default::default)
-            .entry(std::ptr::from_ref(host) as usize)
-            .or_default();
+    thread_local! {
+        static PASS_SLOTS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+        static PASS_CHANGES: std::cell::RefCell<Vec<(u64, u64)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static PASS_ENTRIES: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+        static PASS_UPDATES: std::cell::RefCell<Vec<(u32, Option<Picked>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let host_key = std::ptr::from_ref(host) as usize;
+    let (slots_len, views, mut spans) = PASS_SLOTS.with_borrow_mut(|slots| {
+        PASS_CHANGES.with_borrow_mut(|changes_buf| {
+            PASS_ENTRIES.with_borrow_mut(|entries_buf| {
+                PASS_UPDATES.with_borrow_mut(|updates| {
+                    slots.clear();
+                    updates.clear();
 
-        let seq = crate::Graphics::Descriptor::Stage::seq();
-        let ended = crate::Graphics::Descriptor::ended_count();
-        let changes = crate::Graphics::Descriptor::Stage::changes_in(picks.seq, seq);
-        let entries = crate::Graphics::Descriptor::ended_in(picks.ended, ended);
-        let mut slots = host.buffer_changes();
-        let mut why = [0u64; 5];
-        let all = match (picks.passes, changes, entries) {
-            (1.., Some(changes), Some(entries)) => {
-                let written = slots.len();
-                for entry in entries {
-                    slots.extend(
-                        picks
-                            .by_entry
-                            .range((entry, 0)..=(entry, u32::MAX))
-                            .map(|&(_, slot)| slot),
-                    );
-                }
-                let released = slots.len();
-                if !changes.is_empty() && !picks.by_watch.is_empty() {
-                    let changes = joined(changes);
-                    for (&watch, at) in &picks.by_watch {
-                        if meets(&changes, watch) {
-                            slots.extend(at.iter().copied());
+                    /*Phase 1: gather dirty slots under HEAP_PICKS, then release lock before D3D12 view mirroring.*/
+                    {
+                        let _z1 = crate::Profiling::zone!("heap_pass: gather");
+                        let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+                        let picks = kept
+                            .get_or_insert_with(Default::default)
+                            .entry(host_key)
+                            .or_default();
+
+                        let seq = crate::Graphics::Descriptor::Stage::seq();
+                        let ended = crate::Graphics::Descriptor::ended_count();
+                        let has_changes =
+                            crate::Graphics::Descriptor::Stage::changes_in_into(picks.seq, seq, changes_buf);
+                        let has_entries =
+                            crate::Graphics::Descriptor::ended_in_into(picks.ended, ended, entries_buf);
+                        host.buffer_changes_into(slots);
+                        let mut why = [0u64; 5];
+                        let all = if picks.passes >= 1 && has_changes && has_entries {
+                            let written = slots.len();
+                            for &entry in entries_buf.iter() {
+                                slots.extend(
+                                    picks
+                                        .by_entry
+                                        .range((entry, 0)..=(entry, u32::MAX))
+                                        .map(|&(_, slot)| slot),
+                                );
+                            }
+                            let released = slots.len();
+                            if !changes_buf.is_empty() && !picks.by_watch.is_empty() {
+                                /*Sort and merge in-place without reallocating PASS_CHANGES.*/
+                                changes_buf.sort_unstable_by_key(|&(from, _)| from);
+                                let mut w = 0usize;
+                                for r in 0..changes_buf.len() {
+                                    let (from, to) = changes_buf[r];
+                                    if w > 0 && from <= changes_buf[w - 1].1 {
+                                        changes_buf[w - 1].1 = changes_buf[w - 1].1.max(to);
+                                    } else {
+                                        changes_buf[w] = (from, to);
+                                        w += 1;
+                                    }
+                                }
+                                changes_buf.truncate(w);
+                                let max_len = picks.max_watch_len;
+                                if changes_buf.len() * 8 < picks.by_watch.len() {
+                                    for &(c_start, c_end) in changes_buf.iter() {
+                                        let lo = c_start.saturating_sub(max_len);
+                                        for (&(w_start, w_end), at) in
+                                            picks.by_watch.range((lo, 0)..(c_end, 0))
+                                        {
+                                            if w_end > c_start && w_start < c_end {
+                                                slots.extend(at.iter().copied());
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    let min_c = changes_buf[0].0;
+                                    let max_c = changes_buf[changes_buf.len() - 1].1;
+                                    let lo = min_c.saturating_sub(max_len);
+                                    for (&watch, at) in picks.by_watch.range((lo, 0)..(max_c, 0)) {
+                                        if watch.1 > min_c && meets(changes_buf, watch) {
+                                            slots.extend(at.iter().copied());
+                                        }
+                                    }
+                                }
+                            }
+                            why[0] = written as u64;
+                            why[1] = (released - written) as u64;
+                            why[2] = (slots.len() - released) as u64;
+                            false
+                        } else {
+                            host.buffer_slots_into(slots);
+                            slots.extend(picks.slots.keys().copied());
+                            true
+                        };
+
+                        if slots.len() > 1 {
+                            slots.sort_unstable();
+                            slots.dedup();
+                        }
+                        if all {
+                            why[3] = slots.len() as u64;
+                        }
+                        picks.seq = seq;
+                        picks.ended = ended;
+                        picks.passes += 1;
+
+                        for (count, n) in HEAP_PASS_WHY.iter().zip(why) {
+                            if n != 0 {
+                                count.fetch_add(n, Ordering::Relaxed);
+                            }
                         }
                     }
-                }
-                why[0] = written as u64;
-                why[1] = (released - written) as u64;
-                why[2] = (slots.len() - released) as u64;
-                false
-            }
-            _ => {
-                slots.extend(host.buffer_slots());
-                slots.extend(picks.slots.keys().copied());
-                true
-            }
-        };
 
-        if slots.len() > 1 {
-            slots.sort_unstable();
-            slots.dedup();
-        }
-        if all {
-            why[3] = slots.len() as u64;
-        }
-        picks.seq = seq;
-        picks.ended = ended;
-        picks.passes += 1;
+                    /*Phase 2: perform D3D12 SRV/UAV mirroring outside HEAP_PICKS lock.*/
+                    let _z2 = crate::Profiling::zone!("heap_pass: mirror");
+                    static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                    let mut alive = slots.len() >= 64
+                        && !GONE.load(Ordering::Relaxed)
+                        && crate::Graphics::Descriptor::Host::device_removed().is_none();
 
-        for (count, n) in HEAP_PASS_WHY.iter().zip(why) {
-            if n != 0 {
-                count.fetch_add(n, Ordering::Relaxed);
-            }
-        }
+                    updates.reserve(slots.len());
+                    for (n, &index) in slots.iter().enumerate() {
+                        let Some(handle) = heap.handle(index) else {
+                            updates.push((index, None));
+                            continue;
+                        };
+                        let Some(view) = host.mirror(index, handle, true) else {
+                            updates.push((index, None));
+                            continue;
+                        };
 
-        static GONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        let mut alive = slots.len() >= 64
-            && !GONE.load(Ordering::Relaxed)
-            && crate::Graphics::Descriptor::Host::device_removed().is_none();
+                        if alive
+                            && (n & 63) == 63
+                            && let Some(reason) = crate::Graphics::Descriptor::Host::device_removed()
+                        {
+                            alive = false;
+                            GONE.store(true, Ordering::Relaxed);
+                            log_device_removed_batch(reason, index, &slots[n - 63..=n], heap);
+                        }
 
-        for (n, &index) in slots.iter().enumerate() {
-            let _before = picks.take(index);
+                        let picked = crate::Graphics::Descriptor::Host::buffer_copy_watched(&view)
+                            .map(|(found, watch)| {
+                                let copy = found.map(|((shadow, address, len), _)| {
+                                    (shadow.shared(), address, address + len)
+                                });
+                                Picked {
+                                    copy,
+                                    watch,
+                                    entry: crate::Graphics::Descriptor::entry_at(handle),
+                                }
+                            });
+                        updates.push((index, picked));
+                    }
 
-            let Some(handle) = heap.handle(index) else {
-                continue;
-            };
-            let Some(view) = host.mirror(index, handle, true) else {
-                continue;
-            };
+                    drop(_z2);
 
-            if alive
-                && (n & 63) == 63
-                && let Some(reason) = crate::Graphics::Descriptor::Host::device_removed()
-            {
-                alive = false;
-                GONE.store(true, Ordering::Relaxed);
-                log_device_removed_batch(reason, index, &slots[n - 63..=n], heap);
-            }
+                    /*Phase 3: commit updates and snapshot spans under HEAP_PICKS.*/
+                    let _z3 = crate::Profiling::zone!("heap_pass: commit");
+                    let mut kept = HEAP_PICKS.lock().unwrap_or_else(|e| e.into_inner());
+                    let picks = kept
+                        .get_or_insert_with(Default::default)
+                        .entry(host_key)
+                        .or_default();
+                    for (index, picked) in updates.drain(..) {
+                        let _before = picks.take(index);
+                        if let Some(p) = picked {
+                            picks.put(index, p);
+                        }
+                    }
 
-            if let Some((found, watch)) =
-                crate::Graphics::Descriptor::Host::buffer_copy_watched(&view)
-            {
-                let copy = found.map(|((shadow, address, len), _)| {
-                    (shadow.shared(), address, address + len)
-                });
-                picks.put(
-                    index,
-                    Picked {
-                        copy,
-                        watch,
-                        entry: crate::Graphics::Descriptor::entry_at(handle),
-                    },
-                );
-            }
-        }
-
-        let mut spans: Vec<(
-            std::sync::Arc<crate::Graphics::Shadow::Shadow>,
-            u64,
-            u64,
-            bool,
-        )> = Vec::with_capacity(picks.spans.len());
-        for span in picks.spans.values() {
-            if let (Some(&from), Some(&to)) =
-                (span.from.keys().next(), span.to.keys().next_back())
-            {
-                spans.push((span.shadow.clone(), from, to, true));
-            }
-        }
-        (slots.len(), picks.views, spans)
-    };
+                    let mut spans: Vec<(
+                        std::sync::Arc<crate::Graphics::Shadow::Shadow>,
+                        u64,
+                        u64,
+                        bool,
+                    )> = Vec::with_capacity(picks.spans.len());
+                    for span in picks.spans.values() {
+                        if let (Some(&from), Some(&to)) =
+                            (span.from.keys().next(), span.to.keys().next_back())
+                        {
+                            spans.push((span.shadow.clone(), from, to, true));
+                        }
+                    }
+                    (slots.len(), picks.views, spans)
+                })
+            })
+        })
+    });
 
     if spans.iter().any(|(shadow, _, _, _)| shadow.unwatched()) {
         static WHOLE: std::sync::Mutex<Option<crate::Graphics::Host::FastMap<usize, u64>>> =
@@ -175,6 +239,7 @@ fn heap_buffers_frame_pass(
         }
     }
 
+    let _z4 = crate::Profiling::zone!("heap_pass: refresh");
     for (shadow, from, to, should_refresh) in &spans {
         if *should_refresh {
             let len = to - from;
@@ -298,6 +363,7 @@ impl State {
     }
 
     pub(crate) fn dispatch(&mut self, list: &HostList, x: u32, y: u32, z: u32, threads: bool) {
+        crate::System::DebugMode::record_dispatch();
         let pipeline = self.pipeline as This;
         if crate::Graphics::Pipeline::is_skipped(pipeline) {
             DROPPED.fetch_add(1, Ordering::Relaxed);

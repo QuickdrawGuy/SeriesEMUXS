@@ -462,16 +462,17 @@ pub(crate) fn ended_count() -> u64 {
     ENDED_COUNT.load(Ordering::SeqCst)
 }
 
-pub(crate) fn ended_in(after: u64, upto: u64) -> Option<Vec<u32>> {
+pub(crate) fn ended_in_into(after: u64, upto: u64, out: &mut Vec<u32>) -> bool {
+    out.clear();
     if upto <= after {
-        return Some(Vec::new());
+        return true;
     }
     let log = ENDED.lock().unwrap_or_else(|e| e.into_inner());
     if log.front().is_none_or(|e| e.0 > after + 1) {
-        return None;
+        return false;
     }
     let cap = (upto - after).min(log.len() as u64) as usize;
-    let mut out = Vec::with_capacity(cap);
+    out.reserve(cap);
     for &(seq, entry) in log.iter().rev() {
         if seq > upto {
             continue;
@@ -481,7 +482,13 @@ pub(crate) fn ended_in(after: u64, upto: u64) -> Option<Vec<u32>> {
         }
         out.push(entry);
     }
-    Some(out)
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn ended_in(after: u64, upto: u64) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    ended_in_into(after, upto, &mut out).then_some(out)
 }
 
 #[inline]
@@ -502,39 +509,40 @@ pub(crate) fn forget(resource: usize) {
         }
     }
 
-    let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
-    // One borrow of the guard, so the fields below borrow apart.
-    let views = &mut *views;
-    let Some(entries) = views.by_resource.remove(&resource) else {
-        return;
-    };
-    if entries.is_empty() {
-        return;
-    }
-
     let mut stack_retired = [(0u32, 0u32); 16];
     let mut stack_len = 0usize;
     let mut heap_retired: Vec<(u32, u32)> = Vec::new();
-
-    for i in entries {
-        let (view_ref, current_gen) = &views.list[i as usize];
-        if !view_ref.resources().contains(&resource) || views.index.get(view_ref) != Some(&i) {
-            continue;
+    {
+        let mut views = VIEWS.lock().unwrap_or_else(|e| e.into_inner());
+        // One borrow of the guard, so the fields below borrow apart.
+        let views = &mut *views;
+        let Some(entries) = views.by_resource.remove(&resource) else {
+            return;
+        };
+        if entries.is_empty() {
+            return;
         }
-        let entry_gen = *current_gen;
-        views.index.remove(view_ref);
-        views.list[i as usize].1 = ((entry_gen + 1) & GENERATIONS).max(1);
-        views.free.push(i);
 
-        if heap_retired.is_empty() && stack_len < stack_retired.len() {
-            stack_retired[stack_len] = (i, entry_gen);
-            stack_len += 1;
-        } else {
-            if heap_retired.is_empty() {
-                heap_retired.reserve(stack_len * 2);
-                heap_retired.extend_from_slice(&stack_retired[..stack_len]);
+        for i in entries {
+            let (view_ref, current_gen) = &views.list[i as usize];
+            if !view_ref.resources().contains(&resource) || views.index.get(view_ref) != Some(&i) {
+                continue;
             }
-            heap_retired.push((i, entry_gen));
+            let entry_gen = *current_gen;
+            views.index.remove(view_ref);
+            views.list[i as usize].1 = ((entry_gen + 1) & GENERATIONS).max(1);
+            views.free.push(i);
+
+            if heap_retired.is_empty() && stack_len < stack_retired.len() {
+                stack_retired[stack_len] = (i, entry_gen);
+                stack_len += 1;
+            } else {
+                if heap_retired.is_empty() {
+                    heap_retired.reserve(stack_len * 2);
+                    heap_retired.extend_from_slice(&stack_retired[..stack_len]);
+                }
+                heap_retired.push((i, entry_gen));
+            }
         }
     }
 

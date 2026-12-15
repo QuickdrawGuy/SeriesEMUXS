@@ -112,7 +112,7 @@ fn settings_and_hw_rt_gating() {
     assert!(!indoor_bloom_fix_from(None, true));
     assert!(!indoor_bloom_fix_from(Some(s("1")), true));
 
-    assert!(!rt_shadow_skip_from(None, false));
+    assert!(rt_shadow_skip_from(None, false));
     assert!(!rt_shadow_skip_from(Some(s("0")), false));
     assert!(rt_shadow_skip_from(Some(s("1")), false));
     assert!(!rt_shadow_skip_from(Some(s("1")), true));
@@ -122,17 +122,17 @@ fn settings_and_hw_rt_gating() {
     assert!(!fast_from(Some(s("0"))));
     assert!(!fast_from(Some(s("off"))));
 
-    assert_eq!(hold_from(None, false), 0.0);
+    assert_eq!(hold_from(None, false), 0.5);
     assert_eq!(hold_from(None, true), 0.5);
     assert_eq!(hold_from(Some("0.6"), false), 0.6);
     assert_eq!(hold_from(Some("0"), true), 0.0);
 
-    assert_eq!(reflect_cap_from(None, false), 0.0);
-    assert_eq!(reflect_cap_from(None, true), 3.0);
+    assert_eq!(reflect_cap_from(None, false), 1.2);
+    assert_eq!(reflect_cap_from(None, true), 1.2);
     assert_eq!(reflect_cap_from(Some("2.5"), false), 2.5);
     assert_eq!(reflect_cap_from(Some("0"), true), 0.0);
 
-    assert_eq!(alpha_from(None, false), 0.0);
+    assert_eq!(alpha_from(None, false), 2.0);
     assert_eq!(alpha_from(Some("0"), false), 0.0);
     assert_eq!(alpha_from(Some("off"), false), 0.0);
     assert_eq!(alpha_from(Some("1.5"), false), 1.5);
@@ -158,18 +158,21 @@ fn settings_and_hw_rt_gating() {
         })
     );
 
-    assert_eq!(default_ambient_filter(false), 0);
-    assert_eq!(default_ambient_filter(true), 2);
-    assert_eq!(parse_ambient_filter(None, default_ambient_filter(false)), 0);
-    assert_eq!(parse_ambient_filter(None, default_ambient_filter(true)), 2);
+    assert_eq!(default_ambient_filter(false), 3);
+    assert_eq!(default_ambient_filter(true), 3);
+    assert_eq!(parse_ambient_filter(None, default_ambient_filter(false)), 3);
+    assert_eq!(parse_ambient_filter(None, default_ambient_filter(true)), 3);
     assert_eq!(parse_ambient_filter(Some("0"), 2), 0);
     assert_eq!(parse_ambient_filter(Some("1"), 0), 1);
     assert_eq!(parse_ambient_filter(Some("2"), 0), 2);
+    assert_eq!(parse_ambient_filter(Some("3"), 0), 3);
     assert_eq!(probe_filter_flags(false, 1), 0);
     assert_eq!(probe_filter_flags(true, 1), 1);
     assert_eq!(probe_filter_flags(false, 2), 2);
     assert_eq!(probe_filter_flags(true, 2), 3);
     assert_eq!(probe_filter_flags(false, 0), 4);
+    assert_eq!(probe_filter_flags(false, 3), 6);
+    assert_eq!(probe_filter_flags(true, 3), 7);
 
     assert_eq!(most_from(None, false), 4.0);
     assert_eq!(most_from(None, true), 1.5);

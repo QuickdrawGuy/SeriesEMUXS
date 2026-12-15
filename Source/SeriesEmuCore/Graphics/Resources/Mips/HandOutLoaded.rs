@@ -85,24 +85,51 @@ pub(in crate::Graphics::Resources::Mips) fn kept_bytes_cap_for(
 pub(in crate::Graphics::Resources::Mips) const fn kept_bytes_cap_base(
     total_phys: u64,
     vram_budget: u64,
-) -> u64 {
+) -> u64
+{
     const GIB: u64 = 1 << 30;
-    const SMALL_VRAM: u64 = 7680 << 20;
+    const TINY_VRAM: u64 = 4608 << 20;
+    const SIX_GB_VRAM: u64 = 6656 << 20;
+    const SMALL_VRAM: u64 = 8400 << 20;
     const MID_VRAM: u64 = 11 << 30;
-    let vram_cap = if vram_budget > 0 && vram_budget < SMALL_VRAM {
-        16 << 20
-    } else if vram_budget > 0 && vram_budget < MID_VRAM {
+    let vram_cap = if vram_budget > 0 && vram_budget <= TINY_VRAM
+    {
+        /*Silent 4 GB tier: 8 MB kept-mip cap.*/
+        8 << 20
+    }
+    else if vram_budget > 0 && vram_budget <= SIX_GB_VRAM
+    {
+        /*Silent 6 GB tier: 32 MB kept-mip cap.*/
+        32 << 20
+    }
+    else if vram_budget > 0 && vram_budget < SMALL_VRAM
+    {
+        /*8 GB tier: 128 MB kept-mip cap so ground/wall/character mips stay warm across camera turns instead of popping in.*/
+        128 << 20
+    }
+    else if vram_budget > 0 && vram_budget < MID_VRAM
+    {
         256 << 20
-    } else {
+    }
+    else
+    {
+        /*12+ GB high-end tier: unthrottled.*/
         u64::MAX
     };
-    let ram_cap = if total_phys == 0 {
+    let ram_cap = if total_phys == 0
+    {
         512 << 20
-    } else if total_phys < 20 * GIB {
+    }
+    else if total_phys < 20 * GIB
+    {
         96 << 20
-    } else if total_phys < 48 * GIB {
+    }
+    else if total_phys < 48 * GIB
+    {
         512 << 20
-    } else {
+    }
+    else
+    {
         1024 << 20
     };
     if vram_cap < ram_cap { vram_cap } else { ram_cap }
@@ -142,6 +169,7 @@ fn trim_store_slow(frame: u64) {
         return;
     }
     let _zone = crate::Profiling::zone!("mips: Store::trim");
+    crate::System::DebugMode::record_store_trim(1);
     let figures = crate::Graphics::CardMemory::figures();
     let texheap = if figures.is_some() {
         crate::Graphics::TextureHeap::bytes()
@@ -159,6 +187,16 @@ pub(crate) fn kept_bytes() -> u64 {
         return 0;
     }
     with_mips(|m| m.store.kept_bytes)
+}
+
+#[inline]
+pub(crate) fn kept_stats() -> (u64, u64)
+{
+    if !HAS_KEPT.load(Acquire)
+    {
+        return (0, 0);
+    }
+    with_mips(|m| (m.store.kept_bytes, m.store.kept.len() as u64))
 }
 
 #[inline(always)]

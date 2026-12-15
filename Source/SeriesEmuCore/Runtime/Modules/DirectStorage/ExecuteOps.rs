@@ -76,6 +76,19 @@ pub(in crate::Runtime::Modules::DirectStorage) fn fail(request: &Request, hr: HR
         hr = format_args!("{:#010x}", hr as u32),
         "dstorage: request failed: {why}"
     );
+    if crate::System::DebugMode::is_enabled() {
+        crate::System::DebugMode::log_storage_error(
+            why,
+            &format!(
+                "hr={:#010x} options={:#x} src={} dst={} name={:?}",
+                hr as u32,
+                request.options,
+                request.source_size,
+                request.destination_size,
+                text(request.name)
+            ),
+        );
+    }
     hr
 }
 
@@ -273,7 +286,7 @@ pub(in crate::Runtime::Modules::DirectStorage) fn inflate_into(source: &[u8], ou
             match state.decompress(
                 &source[in_pos..],
                 &mut dest[out_pos..],
-                zlib_rs::InflateFlush::NoFlush,
+                zlib_rs::InflateFlush::Finish,
             ) {
                 Ok(zlib_rs::Status::StreamEnd) => break Ok(zlib_rs::Status::StreamEnd),
                 Ok(zlib_rs::Status::Ok) => {

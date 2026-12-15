@@ -440,11 +440,43 @@ pub(in crate::Graphics::Lighting::RayTracing) fn record_jobs(ready: &Ready, l: &
         let post_gpu = post
             .as_ref()
             .map_or(0, |p| p.resource.GetGPUVirtualAddress());
-        for ((desc, _, slot), at) in descs.iter_mut().zip(&scratch_at) {
+        let mut built_blas = false;
+        let mut seen_scratch_inline = [0u64; 16];
+        let mut seen_scratch_len = 0usize;
+        let mut seen_scratch_overflow: Vec<u64> = Vec::new();
+        for ((desc, k, slot), at) in descs.iter_mut().zip(&scratch_at) {
+            let mut need_barrier = false;
+            let mut tlas_barrier = false;
+            let mut scratch_barrier = false;
+            if jobs[*k].top && built_blas {
+                need_barrier = true;
+                tlas_barrier = true;
+                built_blas = false;
+            }
             desc.ScratchAccelerationStructureData = match *at {
-                Ok(title) => title,
+                Ok(title) => {
+                    let already_seen = seen_scratch_inline[..seen_scratch_len].contains(&title)
+                        || seen_scratch_overflow.contains(&title);
+                    if already_seen {
+                        need_barrier = true;
+                        scratch_barrier = true;
+                        seen_scratch_len = 0;
+                        seen_scratch_overflow.clear();
+                    }
+                    if seen_scratch_len < seen_scratch_inline.len() {
+                        seen_scratch_inline[seen_scratch_len] = title;
+                        seen_scratch_len += 1;
+                    } else {
+                        seen_scratch_overflow.push(title);
+                    }
+                    title
+                }
                 Err(offset) => base + offset,
             };
+            if need_barrier {
+                l4.ResourceBarrier(&[uav_barrier()]);
+                crate::System::DebugMode::record_rt_barrier(tlas_barrier, scratch_barrier);
+            }
             let info = slot.map(
                 |s| D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC {
                     DestBuffer: post_gpu + 8 * u64::from(s),
@@ -452,6 +484,9 @@ pub(in crate::Graphics::Lighting::RayTracing) fn record_jobs(ready: &Ready, l: &
                 },
             );
             l4.BuildRaytracingAccelerationStructure(desc, info.as_ref().map(std::slice::from_ref));
+            if !jobs[*k].top {
+                built_blas = true;
+            }
         }
         l4.ResourceBarrier(&[uav_barrier()]);
     }

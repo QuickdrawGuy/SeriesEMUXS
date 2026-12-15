@@ -172,21 +172,22 @@ pub(in crate::Runtime::Modules::DirectStorage) fn work(scheduler: &'static Sched
         Stats::started(job.queued);
         let result = execute(&job.request, job.into.as_ref());
 
-        if let Some(into) = job.into.take() {
-            let staging = std::mem::take(&mut job.staging);
-            let wake = staging > 0 && scheduler.lock().release_staged(staging);
-            if wake {
-                scheduler.work.notify_all();
-            }
+        let staging = if let Some(into) = job.into.take() {
             crate::Graphics::Mips::landed(into, result.is_ok());
-        }
+            std::mem::take(&mut job.staging)
+        } else {
+            0
+        };
         Stats::finished(&job.request, *result.as_ref().unwrap_or(&Served::Failed));
         lanes = scheduler.lock();
+        let wake_staged = staging > 0 && lanes.release_staged(staging);
         lanes.finish(&job, result.map(drop));
-        if std::mem::take(&mut lanes.starved) {
+        let wake_starved = std::mem::take(&mut lanes.starved);
+        let wake_finished = lanes.finished_waiters > 0;
+        if wake_staged || wake_starved {
             scheduler.work.notify_all();
         }
-        if lanes.finished_waiters > 0 {
+        if wake_finished {
             scheduler.finished.notify_all();
         }
     }

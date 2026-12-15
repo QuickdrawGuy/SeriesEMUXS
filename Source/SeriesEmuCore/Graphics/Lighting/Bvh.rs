@@ -28,15 +28,34 @@ pub(crate) fn packed_indices(ib: u64) -> u64 {
     let triangles = 12 + 16 * blocks;
     let indices = triangles + 4 * u64::from(d1);
     let mut furthest = 0u64;
-    let mut records = vec![0u8; (blocks.min(4096) * 16) as usize];
-    if !records.is_empty() && crate::Graphics::Host::read_into((ib + 12) as *const u8, &mut records) {
-        for r in records.chunks_exact(16) {
-            let x = u32::from_le_bytes([r[0], r[1], r[2], r[3]]);
-            let y = u32::from_le_bytes([r[4], r[5], r[6], r[7]]);
-            furthest = furthest.max(u64::from(((x << 2) & 0x1_0000) | (y & 0xFFFF)));
-        }
-    } else {
+    if blocks == 0 {
         furthest = 0x1FFFF;
+    } else {
+        /*Scan all blocks in fixed 4 KiB stack chunks (256 records x 16 bytes), zero heap allocation.*/
+        let mut chunk = [0u32; 1024];
+        let mut offset = 0u64;
+        let mut ok = true;
+        while offset < blocks {
+            let take = (blocks - offset).min(256) as usize;
+            let byte_len = take * 16;
+            // SAFETY: `chunk` is a valid `[u32; 1024]` (4096 bytes >= `byte_len`).
+            let dst = unsafe {
+                std::slice::from_raw_parts_mut(chunk.as_mut_ptr().cast::<u8>(), byte_len)
+            };
+            if !crate::Graphics::Host::read_into((ib + 12 + offset * 16) as *const u8, dst) {
+                ok = false;
+                break;
+            }
+            for r in chunk[..take * 4].chunks_exact(4) {
+                let x = u32::from_le(r[0]);
+                let y = u32::from_le(r[1]);
+                furthest = furthest.max(u64::from(((x << 2) & 0x1_0000) | (y & 0xFFFF)));
+            }
+            offset += take as u64;
+        }
+        if !ok {
+            furthest = 0x1FFFF;
+        }
     }
     indices + 2 * furthest + 256 + 4
 }

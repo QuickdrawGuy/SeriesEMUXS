@@ -1,133 +1,162 @@
 use super::*;
 
-pub(in crate::Launcher) fn draw_titlebar(ctx: &egui::Context) {
+pub(in crate::Launcher) fn accent_for_title(title: &str) -> (Color32, Color32)
+{
+    let mut hash: u32 = 2166136261;
+    for b in title.bytes()
+    {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(16777619);
+    }
+    const PALETTES: [(Color32, Color32); 6] = [
+        (Color32::from_rgb(0x11, 0x2F, 0x2C), Color32::from_rgb(0x0B, 0x17, 0x1F)),
+        (Color32::from_rgb(0x13, 0x2B, 0x3D), Color32::from_rgb(0x0C, 0x14, 0x1D)),
+        (Color32::from_rgb(0x1B, 0x26, 0x3B), Color32::from_rgb(0x0E, 0x18, 0x1C)),
+        (Color32::from_rgb(0x15, 0x33, 0x28), Color32::from_rgb(0x0B, 0x15, 0x1A)),
+        (Color32::from_rgb(0x1A, 0x2E, 0x36), Color32::from_rgb(0x0B, 0x13, 0x1A)),
+        (Color32::from_rgb(0x13, 0x35, 0x31), Color32::from_rgb(0x0B, 0x16, 0x1E)),
+    ];
+    PALETTES[(hash as usize) % PALETTES.len()]
+}
+
+/*Smooth vertex-colored 4-corner gradient quad (zero hard edges or circle artifacts).*/
+pub(in crate::Launcher) fn paint_quad_gradient(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    tl: Color32,
+    tr: Color32,
+    bl: Color32,
+    br: Color32,
+)
+{
+    let mut mesh = egui::Mesh::default();
+    let uv = egui::Pos2::ZERO;
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.left_top(), uv, color: tl });
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.right_top(), uv, color: tr });
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.right_bottom(), uv, color: br });
+    mesh.vertices.push(egui::epaint::Vertex { pos: rect.left_bottom(), uv, color: bl });
+    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+    p.add(egui::Shape::mesh(mesh));
+}
+
+pub(in crate::Launcher) fn draw_atmospheric_background(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    hero_tint: Option<(Color32, Color32)>,
+)
+{
+    let (accent_top_right, _) = hero_tint.unwrap_or((
+        Color32::from_rgb(0x10, 0x29, 0x2A),
+        Color32::from_rgb(0x0B, 0x0F, 0x14),
+    ));
+
+    /*Upper half: #0B0F14 top-left -> subtle deep teal/emerald wash top-right -> #111A22 mid.*/
+    let mid_y = rect.min.y + rect.height() * 0.54;
+    let upper = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, mid_y));
+    let lower = egui::Rect::from_min_max(egui::pos2(rect.min.x, mid_y), rect.max);
+
+    let tl = Color32::from_rgb(0x0B, 0x0F, 0x14);
+    let tr = accent_top_right;
+    let ml = Color32::from_rgb(0x10, 0x18, 0x20);
+    let mr = Color32::from_rgb(0x11, 0x1C, 0x23);
+    let bl = Color32::from_rgb(0x08, 0x0B, 0x0F);
+    let br = Color32::from_rgb(0x08, 0x0B, 0x0F);
+
+    paint_quad_gradient(p, upper, tl, tr, ml, mr);
+    paint_quad_gradient(p, lower, ml, mr, bl, br);
+
+    /*Ultra-subtle smooth topographic contour curves (~4.5% opacity) in upper canvas.*/
+    let contour_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(195, 228, 224, 11));
+    let samples = 48usize;
+    for ring in 0..8
+    {
+        let base_y = rect.min.y + 48.0 + ring as f32 * 38.0;
+        let phase = ring as f32 * 0.72;
+        let amp = 12.0 + ring as f32 * 2.2;
+        let mut pts = Vec::with_capacity(samples + 1);
+        for i in 0..=samples
+        {
+            let t = i as f32 / samples as f32;
+            let x = rect.min.x + t * rect.width();
+            let y = base_y
+                + (t * 6.28318 * 1.2 + phase).sin() * amp
+                + (t * 6.28318 * 2.4 - phase * 0.6).cos() * (amp * 0.3);
+            pts.push(egui::pos2(x, y));
+        }
+        p.add(egui::Shape::line(pts, contour_stroke));
+    }
+}
+
+/*Completely transparent window chrome over the main canvas (no separate colored top strip).*/
+pub(in crate::Launcher) fn draw_titlebar_controls(
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    ui: &mut egui::Ui,
+    screen: egui::Rect,
+)
+{
     let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-    egui::TopBottomPanel::top("SeriesEmuTitlebar")
-        .exact_height(Theme::TITLEBAR_H)
-        .show_separator_line(false)
-        .frame(egui::Frame::new().fill(Theme::SHELL))
-        .show(ctx, |ui| {
-            let full = ui.max_rect();
-            let btn_w = 46.0;
-            let drag_rect =
-                egui::Rect::from_min_max(full.min, egui::pos2(full.max.x - btn_w * 3.0, full.max.y));
-            let drag = ui.interact(drag_rect, ui.id().with("drag"), egui::Sense::click_and_drag());
-            if drag.drag_started_by(egui::PointerButton::Primary) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-            }
-            if drag.double_clicked() {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
-            }
-            for (idx, id) in ["min", "max", "close"].into_iter().enumerate() {
-                let x0 = full.max.x - btn_w * (3 - idx) as f32;
-                let r = egui::Rect::from_min_max(egui::pos2(x0, full.min.y), egui::pos2(x0 + btn_w, full.max.y));
-                let resp = ui.interact(r, ui.id().with(id), egui::Sense::click());
-                let hot = resp.hovered();
-                if hot {
-                    let bg = if idx == 2 { Color32::from_rgb(0xC4, 0x2B, 0x1C) } else { Theme::FOCUS };
-                    ui.painter().rect_filled(r, CornerRadius::ZERO, bg);
-                }
-                let stroke = Stroke::new(1.0_f32, if hot { Theme::WHITE } else { Theme::MUTED });
-                let c = r.center();
-                let p = ui.painter();
-                match idx {
-                    0 => {
-                        p.line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x + 5.0, c.y)], stroke);
-                    }
-                    1 => {
-                        let sq = egui::Rect::from_center_size(c, Vec2::splat(9.0));
-                        p.rect_stroke(sq, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
-                    }
-                    _ => {
-                        p.line_segment([egui::pos2(c.x - 5.0, c.y - 5.0), egui::pos2(c.x + 5.0, c.y + 5.0)], stroke);
-                        p.line_segment([egui::pos2(c.x + 5.0, c.y - 5.0), egui::pos2(c.x - 5.0, c.y + 5.0)], stroke);
-                    }
-                }
-                if resp.clicked() {
-                    match idx {
-                        0 => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
-                        1 => ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max)),
-                        _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
-                    }
-                }
-            }
-        });
-}
+    let btn_w = 44.0;
+    let bar_h = Theme::TITLEBAR_H;
+    let drag_rect = egui::Rect::from_min_max(
+        screen.min,
+        egui::pos2(screen.max.x - btn_w * 3.0, screen.min.y + bar_h),
+    );
+    let drag = ui.interact(drag_rect, ui.id().with("WinDrag"), egui::Sense::click_and_drag());
+    if drag.drag_started_by(egui::PointerButton::Primary)
+    {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    if drag.double_clicked()
+    {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+    }
 
-pub(in crate::Launcher) fn draw_prewarm_modal(ctx: &egui::Context, prog: &PrewarmProgress) {
-    let screen = ctx.screen_rect();
-    let scrim = egui::LayerId::new(egui::Order::Middle, egui::Id::new("SeriesEmuPrewarmScrim"));
-    ctx.layer_painter(scrim)
-        .rect_filled(screen, CornerRadius::ZERO, Theme::SHELL.gamma_multiply_u8(230));
-
-    egui::Area::new(egui::Id::new("SeriesEmuPrewarmModal"))
-        .order(egui::Order::Foreground)
-        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .interactable(true)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(Theme::PANEL)
-                .stroke(Stroke::new(1.0_f32, Theme::EDGE))
-                .corner_radius(CornerRadius::same(6))
-                .inner_margin(Margin::symmetric(28, 24))
-                .show(ui, |ui| {
-                    ui.set_width(420.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new("Compiling shaders").color(Theme::WHITE).size(19.0));
-                        if let Some(f) = prog.fraction {
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.0}%", (f * 100.0).clamp(0.0, 100.0)))
-                                        .color(Theme::WHITE)
-                                        .size(19.0),
-                                );
-                            });
-                        }
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("The first start after an update is faster once this is done.")
-                            .color(Theme::MUTED)
-                            .size(13.0),
-                    );
-                    ui.add_space(18.0);
-                    let (bar, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 4.0), egui::Sense::hover());
-                    ui.painter().rect_filled(bar, CornerRadius::same(2), Theme::EDGE);
-                    let fill = match prog.fraction {
-                        Some(f) => egui::Rect::from_min_size(bar.min, Vec2::new(bar.width() * f.clamp(0.0, 1.0), 4.0)),
-                        None => {
-                            let t = (prog.started.elapsed().as_secs_f32() * 0.6) % 1.0;
-                            let seg = bar.width() * 0.25;
-                            let x = bar.min.x - seg + (bar.width() + seg) * t;
-                            egui::Rect::from_min_max(
-                                egui::pos2(x.max(bar.min.x), bar.min.y),
-                                egui::pos2((x + seg).min(bar.max.x), bar.max.y),
-                            )
-                        }
-                    };
-                    if fill.width() > 0.5 {
-                        ui.painter().rect_filled(fill, CornerRadius::same(2), Theme::GREEN_LIT);
-                    }
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&prog.stage).color(Theme::MUTED).size(13.0));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.label(
-                                RichText::new(format!("{} s", prog.started.elapsed().as_secs()))
-                                    .color(Theme::MUTED)
-                                    .size(13.0),
-                            );
-                        });
-                    });
-                });
-        });
-}
-
-/// What a row's control does this frame.
-pub(in crate::Launcher) enum RowKind<'a> {
-    /// A value picked from a short list with the arrows or the left and right
-    /// keys, like a console's settings menu.
-    Cycle { options: &'a [&'a str], index: usize },
-    /// Anything else, drawn by the page in the space on the right.
-    Custom,
+    for (idx, id) in ["min", "max", "close"].into_iter().enumerate()
+    {
+        let x0 = screen.max.x - btn_w * (3 - idx) as f32;
+        let r = egui::Rect::from_min_max(
+            egui::pos2(x0, screen.min.y),
+            egui::pos2(x0 + btn_w, screen.min.y + bar_h),
+        );
+        let resp = ui.interact(r, ui.id().with(("WinBtn", id)), egui::Sense::click());
+        let hot = resp.hovered();
+        if hot
+        {
+            let bg = if idx == 2
+            {
+                Color32::from_rgb(0xC4, 0x2B, 0x1C)
+            }
+            else
+            {
+                Theme::TONAL_HOVER
+            };
+            p.rect_filled(r, CornerRadius::ZERO, bg);
+        }
+        let stroke = Stroke::new(1.1_f32, if hot { Theme::WHITE } else { Theme::MUTED });
+        let c = r.center();
+        match idx
+        {
+            0 => {
+                p.line_segment([egui::pos2(c.x - 5.0, c.y), egui::pos2(c.x + 5.0, c.y)], stroke);
+            }
+            1 => {
+                let sq = egui::Rect::from_center_size(c, Vec2::splat(9.0));
+                p.rect_stroke(sq, CornerRadius::same(1), stroke, egui::StrokeKind::Inside);
+            }
+            _ => {
+                p.line_segment([egui::pos2(c.x - 4.5, c.y - 4.5), egui::pos2(c.x + 4.5, c.y + 4.5)], stroke);
+                p.line_segment([egui::pos2(c.x + 4.5, c.y - 4.5), egui::pos2(c.x - 4.5, c.y + 4.5)], stroke);
+            }
+        }
+        if resp.clicked()
+        {
+            match idx
+            {
+                0 => ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true)),
+                1 => ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max)),
+                _ => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            }
+        }
+    }
 }

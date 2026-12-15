@@ -439,6 +439,7 @@ pub(in crate::Graphics::Commands::Draw) fn ambient_with(
                     // SAFETY: an open list with everything set; D3D12 caps mesh
 
                     unsafe { l6.DispatchMesh(x.min(crate::Graphics::Indirect::PART), 1, 1) };
+                    crate::System::DebugMode::record_draw();
                     DRAWN.fetch_add(1, Ordering::Relaxed);
                     true
                 }
