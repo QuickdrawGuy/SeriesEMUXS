@@ -1,4 +1,4 @@
-"""Check upstream preservation except the exact reviewed RT-off lighting patch."""
+"""Check upstream preservation except exact reviewed lighting/diagnostics patches."""
 from pathlib import Path
 import hashlib
 import subprocess
@@ -7,10 +7,14 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "ede6f8e205eb64d72c0514bd93311b913de28e45"
 
-# Only the reviewed RT-off lighting and reflection-output fixes and tests
+# Only the reviewed RT-off lighting, reflection-output, diagnostics and tests
 # differ from v1.6. Pin their complete LF-normalized contents; every other
 # upstream file must still match the original source snapshot.
 REVIEWED_PATCHES = {
+    "Source/SeriesEmu/Main.rs": "a8ead3b0b81f785593f1b51e4c441abc1e29187a0f7b255fa7287e4acf34991e",
+    "Source/SeriesEmuCore/System/Logging.rs": "cb7fa0209a136840561ac84de662429873aafd373d2bb6e1255aa10f0d840f32",
+    "Source/SeriesEmuCore/Graphics/Host/MeterMethods.rs": "6d517224ef9844b3753639cc686c65032203522b3ec321896225d217812e0a29",
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardZones/StampsOps.rs": "f497663de4849dbb2e123dfaf320db3350fe14546c578857ef7f956b5da9450b",
     "Source/SeriesEmuCore/Graphics/Commands/Draw/HeapBuffers.rs": "fffc0145a03487d009b3e1c663323cc143e41fc554447436896b850dc9822880",
     "Source/SeriesEmuCore/Graphics/Commands/Draw/StateMethods.rs": "5fc41df1865e827a8264535974e8621ba39b3375f53a07d99da0b9ef75a756f4",
     "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/FastPassMethods.rs": "336a78d9428a0e1bd9bb5d26e11ae8f3121c2f85607fc6ef11dd39a516ab9328",
@@ -18,6 +22,10 @@ REVIEWED_PATCHES = {
     "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/Tests.rs": "f1a98d10ab356634d55a0b896e74198dd45b2edac392df594f2489b3aac28135",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/RtShadowHashesTable.rs": "46b643bcb2999ecf42fed98c322632d81dbf8bdb5eb91d7d341394b3f3223cc9",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/Tests.rs": "acc92fc970b7aa492d4baa5fc312558619de55a37d53fe5e90ab3dc1bda7bcd4",
+}
+
+REVIEWED_ADDITIONS = {
+    "Source/SeriesEmuCore/System/Logging/SessionLog.rs": "a01a22758dc1739a62adecce1bfa6cfc130dfdd667a8212de05b06399bccf447",
 }
 
 def git(*args):
@@ -36,10 +44,17 @@ for name in files:
     expected = REVIEWED_PATCHES.get(name)
     if expected is not None:
         if before == after or hashlib.sha256(after).hexdigest() != expected:
-            sys.exit(f"Reviewed lighting patch differs or is missing: {name}")
+            sys.exit(f"Reviewed source patch differs or is missing: {name}")
     elif before != after:
         sys.exit(f"Original file changed: {name}")
+for name, expected in REVIEWED_ADDITIONS.items():
+    after = (ROOT / name).read_bytes().replace(b"\r\n", b"\n")
+    if hashlib.sha256(after).hexdigest() != expected:
+        sys.exit(f"Reviewed added source differs: {name}")
+present = set(git("ls-files", "--cached", "--others", "--exclude-standard", "Source", "config", "Branding", "build.ps1", "README.md").decode().splitlines())
+if present != set(files) | REVIEWED_ADDITIONS.keys():
+    sys.exit(f"Unexpected or missing original/source files: {sorted(present ^ (set(files) | REVIEWED_ADDITIONS.keys()))}")
 assert (ROOT / "crates/victory-formats/src/bcpack-tables.bin").read_bytes() == (ROOT / "Source/SeriesEmuCore/Codecs/BcPackTables.bin").read_bytes()
 required = ["Cargo.toml", "Cargo.lock", "apps/victory/Cargo.toml", "apps/victory/src/main.rs", "crates/victory-formats/Cargo.toml"]
 assert all((ROOT / p).is_file() for p in required)
-print(f"PASS: {len(files) - len(REVIEWED_PATCHES)} original files preserved; {len(REVIEWED_PATCHES)} reviewed lighting files verified; BCPack table identical; XSEmu layout present")
+print(f"PASS: {len(files) - len(REVIEWED_PATCHES)} original files preserved; {len(REVIEWED_PATCHES)} reviewed modified and {len(REVIEWED_ADDITIONS)} added source files verified; BCPack table identical; XSEmu layout present")

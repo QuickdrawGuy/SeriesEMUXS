@@ -230,6 +230,18 @@ impl Meter {
 
             if five_sec {
                 Meter::log_intervals(intervals);
+                if crate::System::Logging::IsActive() {
+                    if let Some(host) = host() {
+                        host.log_video_memory("session diagnostics");
+                    }
+                    tracing::info!(
+                        fg_requested = crate::Graphics::DlssFrameGen::asked(),
+                        fg_backend = crate::Graphics::DlssFrameGen::running().map(|g| g.name()).unwrap_or("off"),
+                        fg_generated_each = crate::Graphics::DlssFrameGen::generated_each(),
+                        hardware_rt = crate::ShaderIr::Emit::hw_rt(),
+                        "session frame generation status"
+                    );
+                }
                 crate::Graphics::Reflex::line();
                 {
                     use crate::Graphics::Shadow::SMALL;

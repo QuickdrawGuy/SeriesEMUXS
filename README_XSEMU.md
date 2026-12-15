@@ -14,7 +14,15 @@ Keep `victory.exe` in the runner's writable installation folder. Moving it alone
 
 ## Original behavior
 
-The launcher, saved settings, hardware presets, dependencies and lockfile are unchanged. Changes under `Source/` are restricted to the reviewed RT-off lighting policies, opaque reflection-output initialization and validation, command handling, and their tests. The preservation checker pins all seven modified source files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+The launcher UI, saved settings, hardware presets, dependencies and lockfile are unchanged. Changes under `Source/` are restricted to the reviewed RT-off lighting policies, opaque reflection-output initialization and validation, command handling, session diagnostics, and their tests. The preservation checker pins all modified and added source files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+
+## Automatic diagnostics
+
+Each game process saves a log in `%LOCALAPPDATA%\SeriesEmu\diagnostics`, named `seriesemuxs-play-YYYYMMDD-HHMMSS-PID.log` (UTC). No console command is needed. Logging uses a bounded background queue; render threads do not wait for disk writes. Each log is limited to 8 MiB, with the five most recent session logs retained. Completed lines are flushed as they are written so they remain available after force-closing a game; the last queued messages can be lost when a process is killed. Initialization or disk failures do not prevent launching.
+
+The log records the selected console/profile and memory budget requests, existing reflection fallback warnings, aggregated resource reports, actual frame-generation status, present-interval percentiles, and Windows' local/shared video-memory usage and budgets. Ordinary per-draw debug/trace messages are filtered out. These reports help distinguish missing resources, memory pressure, and slow passes; they do not establish which draw caused a visual defect by themselves.
+
+For an opt-in GPU timing capture, create an empty `%LOCALAPPDATA%\SeriesEmu\config\seriesemuxs-gpu-times.enable` file, then restart the game. This enables the engine's existing GPU timestamp collector and records its pass timings in the same session log. Capture approximately 30–60 seconds in the affected scene, then stop the game, remove the marker, and send the newest log. Timestamp collection adds measurement overhead; use a normal run to assess final performance. The marker is read once per game process. Shader caches and launcher quality selections are unaffected.
 
 ## RT-off lighting correction
 
@@ -52,7 +60,7 @@ cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir targ
 
 The root compatibility workspace is separate from the native `Source` workspace. `victory-formats` exposes the original pure codec modules; its BCPack table is an exact copy of the original table so XSEmu does not download an unrelated one.
 
-Run `python scripts/verify-preservation.py`, `cargo test --locked -p victory --lib -- --test-threads=1`, and `python scripts/check-codec-baseline.py`. Windows tests cover the launcher's descendant-process lifetime and argument quoting; other platforms can run the path/settings/bundle and original codec tests. Windows CI also runs the native Ambient, ReflectAmbientTests and ReflectFast test groups before the actual XSEmu build command and integration checks. No included test executes a game or proves game-specific rendering, stability or frame rates.
+Run `python scripts/verify-preservation.py`, `cargo test --locked -p victory --lib -- --test-threads=1`, and `python scripts/check-codec-baseline.py`. Windows tests cover the launcher's descendant-process lifetime and argument quoting; other platforms can run the path/settings/bundle and original codec tests. Windows CI also runs the native Ambient, ReflectAmbientTests, ReflectFast and System::Logging test groups before the actual XSEmu build command and integration checks. No included test executes a game or proves game-specific rendering, stability or frame rates.
 
 One existing upstream XMA continuation-packet fixture fails in the unchanged source (`the_frame_after_continuation_packets_starts_in_the_next_packet_with_frames`, expected 49184, received 32864). The baseline checker reports that failure explicitly and rejects any additional codec failures. The integration preserves the original codec implementation rather than changing audio behavior.
 
