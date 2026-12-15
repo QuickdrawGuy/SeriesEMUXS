@@ -265,21 +265,35 @@ impl Sent {
     pub(in crate::Graphics::Commands::Draw) unsafe fn constants(&mut self, list: &HostList, compute: bool, param: u32, values: &[u32]) {
         use crate::Graphics::TableFill::{N, add};
         let had = self.at(compute, param);
-        if had.kind == Arg::Constants as u8 && had.words == values {
-            add(N::RootConstantsSame, 1);
-            return;
-        }
-        had.kind = Arg::Constants as u8;
-        had.words.clear();
-        had.words.extend_from_slice(values);
+        let (offset, span) = if had.kind == Arg::Constants as u8 && had.words.len() == values.len() {
+            let mut first = 0usize;
+            while first < values.len() && had.words[first] == values[first] {
+                first += 1;
+            }
+            if first == values.len() {
+                add(N::RootConstantsSame, 1);
+                return;
+            }
+            let mut last = values.len() - 1;
+            while last > first && had.words[last] == values[last] {
+                last -= 1;
+            }
+            had.words[first..=last].copy_from_slice(&values[first..=last]);
+            (first as u32, &values[first..=last])
+        } else {
+            had.kind = Arg::Constants as u8;
+            had.words.clear();
+            had.words.extend_from_slice(values);
+            (0u32, values)
+        };
         add(N::RootConstants, 1);
-        let (l, count) = (&list.list, values.len() as u32);
+        let (l, count) = (&list.list, span.len() as u32);
         // SAFETY: the caller's.
         unsafe {
             if compute {
-                l.SetComputeRoot32BitConstants(param, count, values.as_ptr().cast(), 0);
+                l.SetComputeRoot32BitConstants(param, count, span.as_ptr().cast(), offset);
             } else {
-                l.SetGraphicsRoot32BitConstants(param, count, values.as_ptr().cast(), 0);
+                l.SetGraphicsRoot32BitConstants(param, count, span.as_ptr().cast(), offset);
             }
         }
     }

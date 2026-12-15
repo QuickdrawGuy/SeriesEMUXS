@@ -16,9 +16,9 @@ pub(in crate::Runtime::Modules::DirectStorage) struct Lanes {
 
     pub(in crate::Runtime::Modules::DirectStorage) idle_workers: usize,
 
-    pub(in crate::Runtime::Modules::DirectStorage) clock: [u64; 3],
+    pub(in crate::Runtime::Modules::DirectStorage) clock: [u64; 4],
     pub(in crate::Runtime::Modules::DirectStorage) now: u64,
-    pub(in crate::Runtime::Modules::DirectStorage) lane_now: [u64; 3],
+    pub(in crate::Runtime::Modules::DirectStorage) lane_now: [u64; 4],
 
     pub(in crate::Runtime::Modules::DirectStorage) lpt: bool,
 }
@@ -73,9 +73,9 @@ pub(in crate::Runtime::Modules::DirectStorage) fn scheduler() -> Option<&'static
                     starved: false,
                     finished_waiters: 0,
                     idle_workers: 0,
-                    clock: [0; 3],
+                    clock: [0; 4],
                     now: 0,
-                    lane_now: [0; 3],
+                    lane_now: [0; 4],
                     lpt: lpt_batch_sort_enabled(),
                 }),
                 work: Condvar::new(),
@@ -326,7 +326,7 @@ impl Lanes {
 impl Lane {
     pub(in crate::Runtime::Modules::DirectStorage) fn new(priority: i8, capacity: u16) -> Lane {
         Lane {
-            class: priority.clamp(-1, 1).wrapping_add(1) as usize,
+            class: priority.clamp(-1, 2).wrapping_add(1) as usize,
             capacity: usize::from(capacity),
             clock: 0,
             unsubmitted: Vec::new(),

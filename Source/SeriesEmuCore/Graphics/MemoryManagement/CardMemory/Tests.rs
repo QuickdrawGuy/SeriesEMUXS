@@ -121,11 +121,24 @@ fn may_place_and_shared_commit_pressure_signal() {
         system: 5_116 * MIB,
         used: 0,
     };
-    let lim6_off = place_limit_for(f6, margin, overhead, 0, false);
-    let lim6_fg = place_limit_for(f6, margin, overhead, fg_2x, false);
-    let lim6_tight = place_limit_for(f6, margin, overhead, 0, true);
+    let overhead_6 = small_card_overhead_for(f6.budget);
+    let lim6_off = place_limit_for(f6, margin, overhead_6, 0, false);
+    let lim6_fg = place_limit_for(f6, margin, overhead_6, fg_2x, false);
+    let lim6_tight = place_limit_for(f6, margin, overhead_6, 0, true);
     assert!(lim6_fg < lim6_off);
     assert!(lim6_tight >= lim6_off);
+
+    let f4 = Figures {
+        budget: 3_200 * MIB,
+        system: 3_200 * MIB,
+        used: 0,
+    };
+    let overhead_4 = small_card_overhead_for(f4.budget);
+    assert_eq!(overhead_4, 512 * MIB);
+    let lim4_off = place_limit_for(f4, margin, overhead_4, 0, false);
+    let lim4_fg = place_limit_for(f4, margin, overhead_4, fg_2x, false);
+    assert!(lim4_off > f4.budget / 2, "4 GB target must not collapse to half-budget floor");
+    assert!(lim4_fg < lim4_off, "4 GB FG headroom must tighten limit");
 
     let shared_budget = 8_000 * MIB;
     assert!(!is_shared_or_commit_tight(

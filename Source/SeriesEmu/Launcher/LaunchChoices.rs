@@ -1157,7 +1157,17 @@ pub(in crate::Launcher) fn launch_options(cfg: &LaunchConfig) -> Vec<(LaunchOpti
 
     if rt_effective
     {
-        add(LaunchOption::RtPositionsMb, "192".into());
+        // Keep 192 MB on 8 GB GPUs so total VRAM stays below CardMemory::target() (~5.45 GB)
+        // and avoids triggering continuous over-target eviction/FPS drops.
+        let rt_pos_mb = if gpu.vram_mb >= 10_240
+        {
+            "512"
+        }
+        else
+        {
+            "192"
+        };
+        add(LaunchOption::RtPositionsMb, rt_pos_mb.into());
     }
     add(
         LaunchOption::FpsCap,

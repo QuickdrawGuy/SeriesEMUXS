@@ -73,6 +73,119 @@ std::arch::global_asm!(
     "pop rdi",
     "ret",
     ".seh_endproc",
+    ".p2align 4",
+    ".globl semu_read_in_place_avx2",
+    ".def semu_read_in_place_avx2; .scl 2; .type 32; .endef",
+    ".seh_proc semu_read_in_place_avx2",
+    "semu_read_in_place_avx2:",
+    "push rdi",
+    ".seh_pushreg rdi",
+    "push rsi",
+    ".seh_pushreg rsi",
+    ".seh_endprologue",
+    "mov rdi, rcx",
+    "mov rsi, rdx",
+    "mov rcx, r8",
+    "cmp rcx, 32",
+    "jbe 10f",
+    "cmp rcx, 128",
+    "jb 14f",
+    "11:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
+    "vmovdqu ymm2, ymmword ptr [rsi + 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + 96]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + 32], ymm1",
+    "vmovdqu ymmword ptr [rdi + 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + 96], ymm3",
+    "add rsi, 128",
+    "add rdi, 128",
+    "sub rcx, 128",
+    "cmp rcx, 128",
+    "jae 11b",
+    "test rcx, rcx",
+    "jz 15f",
+    "vmovdqu ymm0, ymmword ptr [rsi + rcx - 128]",
+    "vmovdqu ymm1, ymmword ptr [rsi + rcx - 96]",
+    "vmovdqu ymm2, ymmword ptr [rsi + rcx - 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + rcx - 32]",
+    "vmovdqu ymmword ptr [rdi + rcx - 128], ymm0",
+    "vmovdqu ymmword ptr [rdi + rcx - 96], ymm1",
+    "vmovdqu ymmword ptr [rdi + rcx - 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + rcx - 32], ymm3",
+    "jmp 15f",
+    "14:",
+    "cmp rcx, 64",
+    "jb 13f",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + 32]",
+    "vmovdqu ymm2, ymmword ptr [rsi + rcx - 64]",
+    "vmovdqu ymm3, ymmword ptr [rsi + rcx - 32]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + 32], ymm1",
+    "vmovdqu ymmword ptr [rdi + rcx - 64], ymm2",
+    "vmovdqu ymmword ptr [rdi + rcx - 32], ymm3",
+    "jmp 15f",
+    "13:",
+    "vmovdqu ymm0, ymmword ptr [rsi]",
+    "vmovdqu ymm1, ymmword ptr [rsi + rcx - 32]",
+    "vmovdqu ymmword ptr [rdi], ymm0",
+    "vmovdqu ymmword ptr [rdi + rcx - 32], ymm1",
+    "15:",
+    "vzeroupper",
+    "xor eax, eax",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    "10:",
+    "cmp rcx, 16",
+    "jb 16f",
+    "movdqu xmm0, xmmword ptr [rsi]",
+    "movdqu xmm1, xmmword ptr [rsi + rcx - 16]",
+    "movdqu xmmword ptr [rdi], xmm0",
+    "movdqu xmmword ptr [rdi + rcx - 16], xmm1",
+    "jmp 19f",
+    "16:",
+    "cmp rcx, 8",
+    "jb 17f",
+    "mov rax, qword ptr [rsi]",
+    "mov rdx, qword ptr [rsi + rcx - 8]",
+    "mov qword ptr [rdi], rax",
+    "mov qword ptr [rdi + rcx - 8], rdx",
+    "jmp 19f",
+    "17:",
+    "cmp rcx, 4",
+    "jb 18f",
+    "mov eax, dword ptr [rsi]",
+    "mov edx, dword ptr [rsi + rcx - 4]",
+    "mov dword ptr [rdi], eax",
+    "mov dword ptr [rdi + rcx - 4], edx",
+    "jmp 19f",
+    "18:",
+    "test rcx, rcx",
+    "jz 19f",
+    "movzx eax, byte ptr [rsi]",
+    "movzx edx, byte ptr [rsi + rcx - 1]",
+    "mov byte ptr [rdi], al",
+    "mov byte ptr [rdi + rcx - 1], dl",
+    "cmp rcx, 2",
+    "jbe 19f",
+    "movzx eax, byte ptr [rsi + 1]",
+    "mov byte ptr [rdi + 1], al",
+    "19:",
+    "xor eax, eax",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".globl semu_read_in_place_avx2_fault",
+    "semu_read_in_place_avx2_fault:",
+    "vzeroupper",
+    "mov eax, 1",
+    "pop rsi",
+    "pop rdi",
+    "ret",
+    ".seh_endproc",
 );
 
 #[cfg(target_arch = "x86_64")]
@@ -81,6 +194,29 @@ unsafe extern "C" {
     fn semu_read_in_place(dst: *mut u8, src: *const u8, len: usize) -> u32;
 
     static semu_read_in_place_fault: u8;
+
+    fn semu_read_in_place_avx2(dst: *mut u8, src: *const u8, len: usize) -> u32;
+
+    static semu_read_in_place_avx2_fault: u8;
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline]
+unsafe fn read_in_place_fast(dst: *mut u8, src: *const u8, len: usize) -> u32 {
+    static USE_AVX2: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    let mode = match USE_AVX2.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {
+            let detected = if std::is_x86_feature_detected!("avx2") { 2 } else { 1 };
+            USE_AVX2.store(detected, std::sync::atomic::Ordering::Relaxed);
+            detected
+        }
+        m => m,
+    };
+    if mode == 2 {
+        unsafe { semu_read_in_place_avx2(dst, src, len) }
+    } else {
+        unsafe { semu_read_in_place(dst, src, len) }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]
@@ -104,17 +240,24 @@ fn install() {
                 return EXCEPTION_CONTINUE_SEARCH;
             }
             let context = &mut *(*info).ContextRecord;
+            let rip = context.Rip as usize;
             let (from, to) = (
                 semu_read_in_place as *const () as usize,
                 std::ptr::addr_of!(semu_read_in_place_fault) as usize,
             );
-            let rip = context.Rip as usize;
-            if rip < from || rip >= to {
-                return EXCEPTION_CONTINUE_SEARCH;
+            if rip >= from && rip < to {
+                context.Rip = std::ptr::addr_of!(semu_read_in_place_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
             }
-
-            context.Rip = std::ptr::addr_of!(semu_read_in_place_fault) as u64;
-            EXCEPTION_CONTINUE_EXECUTION
+            let (avx_from, avx_to) = (
+                semu_read_in_place_avx2 as *const () as usize,
+                std::ptr::addr_of!(semu_read_in_place_avx2_fault) as usize,
+            );
+            if rip >= avx_from && rip < avx_to {
+                context.Rip = std::ptr::addr_of!(semu_read_in_place_avx2_fault) as u64;
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+            EXCEPTION_CONTINUE_SEARCH
         }
     }
     static ONCE: std::sync::Once = std::sync::Once::new();
@@ -193,7 +336,7 @@ pub(crate) fn copy_known(src: *const u8, dst: *mut u8, len: usize) -> bool {
         install();
         // SAFETY: `dst` is the caller's mapped writable memory of `len`
 
-        unsafe { semu_read_in_place(dst, src, len) == 0 }
+        unsafe { read_in_place_fast(dst, src, len) == 0 }
     }
     #[cfg(not(target_arch = "x86_64"))]
     {
@@ -211,7 +354,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
             // SAFETY: `dst` is the caller's mapped writable memory of `len`
 
             let done = crate::Graphics::VmCalls::timed(
-                || unsafe { semu_read_in_place(dst, src, len) } == 0,
+                || unsafe { read_in_place_fast(dst, src, len) } == 0,
                 |_| crate::Graphics::VmCalls::Vm::ReadInPlace,
             );
             step_read(if done { How::HEAPS } else { How::FAULTED });
@@ -239,7 +382,7 @@ pub(crate) fn read(src: *const u8, dst: *mut u8, len: usize) -> bool {
         // SAFETY: `dst` is the caller's mapped writable memory of `len`
 
         let done = crate::Graphics::VmCalls::timed(
-            || unsafe { semu_read_in_place(dst, src, len) } == 0,
+            || unsafe { read_in_place_fast(dst, src, len) } == 0,
             |_| crate::Graphics::VmCalls::Vm::ReadInPlace,
         );
         step_read(if done { taken } else { How::FAULTED });

@@ -90,75 +90,94 @@ pub(in crate::Graphics::Resources::Mips) fn detile(
         d.hashes.reserve(parts.len());
     }
 
-    let mut unique_slices: Vec<u32> = Vec::with_capacity(slice_count as usize);
-    for p in &parts {
-        if !unique_slices.contains(&p.1) {
-            unique_slices.push(p.1);
-        }
+    /*Reuse TLS scratch buffers and skip slice sorting on single-slice 2D textures (99% of streamed mips) to cut allocator churn during ADS and combat.*/
+    thread_local! {
+        static DETILE_PARTS: std::cell::RefCell<Vec<crate::Graphics::Texture::Part>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+        static SLICE_INDICES: std::cell::RefCell<Vec<usize>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+        static UNIQUE_SLICES: std::cell::RefCell<Vec<u32>> =
+            const { std::cell::RefCell::new(Vec::new()) };
     }
-    unique_slices.sort_unstable();
 
-    let mut detile_parts = Vec::with_capacity(parts.len());
-    let mut slice_indices = Vec::with_capacity(parts.len());
+    UNIQUE_SLICES.with_borrow_mut(|unique_slices| {
+        DETILE_PARTS.with_borrow_mut(|detile_parts| {
+            SLICE_INDICES.with_borrow_mut(|slice_indices| {
+                unique_slices.clear();
+                if slice_count == 1 {
+                    unique_slices.push(parts[0].1);
+                } else {
+                    for p in &parts {
+                        if !unique_slices.contains(&p.1) {
+                            unique_slices.push(p.1);
+                        }
+                    }
+                    unique_slices.sort_unstable();
+                }
 
-    for slice in unique_slices {
-        let owned_relocated;
-        let (r, in_layout) = if whole {
-            (layout, slice)
-        } else {
-            owned_relocated = relocated(layout, slice, offset, len, &pieces, shift);
-            (&owned_relocated, 0)
-        };
+                for &slice in unique_slices.iter() {
+                    let owned_relocated;
+                    let (r, in_layout) = if whole {
+                        (layout, slice)
+                    } else {
+                        owned_relocated = relocated(layout, slice, offset, len, &pieces, shift);
+                        (&owned_relocated, 0)
+                    };
 
-        detile_parts.clear();
-        slice_indices.clear();
-        let mut has_mip0 = false;
-        for (idx, &(mip, s, _, footprint, rows, _)) in parts.iter().enumerate() {
-            if s == slice {
-                has_mip0 |= mip == 0;
-                slice_indices.push(idx);
-                detile_parts.push(crate::Graphics::Texture::Part {
-                    mip: mip - shift,
-                    slice: in_layout,
-                    footprint,
-                    rows,
-                });
-            }
-        }
+                    detile_parts.clear();
+                    slice_indices.clear();
+                    let mut has_mip0 = false;
+                    for (idx, &(mip, s, _, footprint, rows, _)) in parts.iter().enumerate() {
+                        if s == slice {
+                            has_mip0 |= mip == 0;
+                            slice_indices.push(idx);
+                            detile_parts.push(crate::Graphics::Texture::Part {
+                                mip: mip - shift,
+                                slice: in_layout,
+                                footprint,
+                                rows,
+                            });
+                        }
+                    }
 
-        if !crate::Graphics::Texture::detile_into(r, bytes, data, &detile_parts) {
-            add(NOT_DETILED, 1);
-            continue;
-        }
-        for &idx in &slice_indices {
-            let (level, slice, sub, mut f, rows, row_bytes) = parts[idx];
-            d.done.push((level, slice));
-            if hashes {
-                // SAFETY: upload memory holds the footprint just written by `detile_into`.
-                d.hashes.push(((level, slice), unsafe {
-                    piece_hash(data, &f, rows, row_bytes)
-                }));
-            }
-            add(
-                count,
-                u64::from(f.Footprint.RowPitch) * u64::from(rows) * u64::from(f.Footprint.Depth),
-            );
-            f.Offset += at;
-            copies.push((sub, f));
-        }
+                    if !crate::Graphics::Texture::detile_into(r, bytes, data, detile_parts) {
+                        add(NOT_DETILED, 1);
+                        continue;
+                    }
+                    for &idx in slice_indices.iter() {
+                        let (level, slice, sub, mut f, rows, row_bytes) = parts[idx];
+                        d.done.push((level, slice));
+                        if hashes {
+                            // SAFETY: upload memory holds the footprint just written by `detile_into`.
+                            d.hashes.push(((level, slice), unsafe {
+                                piece_hash(data, &f, rows, row_bytes)
+                            }));
+                        }
+                        add(
+                            count,
+                            u64::from(f.Footprint.RowPitch)
+                                * u64::from(rows)
+                                * u64::from(f.Footprint.Depth),
+                        );
+                        f.Offset += at;
+                        copies.push((sub, f));
+                    }
 
-        if cpu && has_mip0 {
-            let m = &layout.mips[0];
-            let row_bytes = m.width as usize * layout.desc.element_bytes as usize;
-            let mut image = vec![0u8; row_bytes * m.height as usize];
-            let slice_bytes = image.len();
-            if r.detile(bytes, 0, in_layout, &mut image, row_bytes, slice_bytes)
-                .is_ok()
-            {
-                d.cpu.push((slice, image));
-            }
-        }
-    }
+                    if cpu && has_mip0 {
+                        let m = &layout.mips[0];
+                        let row_bytes = m.width as usize * layout.desc.element_bytes as usize;
+                        let mut image = vec![0u8; row_bytes * m.height as usize];
+                        let slice_bytes = image.len();
+                        if r.detile(bytes, 0, in_layout, &mut image, row_bytes, slice_bytes)
+                            .is_ok()
+                        {
+                            d.cpu.push((slice, image));
+                        }
+                    }
+                }
+            });
+        });
+    });
 
     if !copies.is_empty() {
         d.upload = Some(Op::Upload {

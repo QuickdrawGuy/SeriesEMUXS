@@ -173,7 +173,7 @@ pub(in crate::ShaderIr::Emit) fn emit_forms(
             get_form(0).map(|f| (&f.0, Some((&f.1, &f.2, &f.3)))),
             Some((p, st.wide.is_empty().then_some((st, io, res)))),
         ];
-        if let Some((base, pre)) = bases.into_iter().flatten().next() {
+        for (base, pre) in bases.into_iter().flatten() {
             let again = widen_with(c, native, base, pre, false, false);
             if done(&again) {
                 return again.map(|(shader, wave, _)| (shader, wave));

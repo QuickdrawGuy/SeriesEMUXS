@@ -32,11 +32,12 @@ impl HostHeap {
             return None;
         }
         let idx = index as usize;
-        let mut made = self.made_lock(index);
-
+        /*Read descriptor record and look up View outside the per-stripe mutex to eliminate nested lock contention across recording and streaming threads.*/
         let [tag, i, generation] = super::super::read_record::<3>(handle);
         let key = (u64::from(generation) << 32) | u64::from(i);
         let view = (tag == VIEW_TAG).then(|| view_at(i, generation)).flatten();
+
+        let mut made = self.made_lock(index);
 
         let prev_made = made.get(idx);
         let current = if view.is_some() { key } else { 0 };

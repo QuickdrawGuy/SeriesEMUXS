@@ -15,7 +15,6 @@ pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) 
             crate::Graphics::CardZones::mark(list, self.targets_key | 2, || self.targets_name());
         }
         let l = &list.list;
-        CAST_USE.with_borrow_mut(CastUse::clear);
 
         self.ensure_heaps(list);
         let root = p.root.as_raw() as usize;
@@ -59,8 +58,14 @@ pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) 
             }
             STORES.set(meta.stores);
 
-            let mut made = std::mem::take(&mut self.scratch.made);
-            made.clear();
+            let mut made = if plan.lists {
+                CAST_USE.with_borrow_mut(CastUse::clear);
+                let mut m = std::mem::take(&mut self.scratch.made);
+                m.clear();
+                m
+            } else {
+                Vec::new()
+            };
             let list_view = if plan.lists {
                 match self.table_lists(list, t, plan, compute, &mut made) {
                     Some(view) => Some(view),
@@ -71,11 +76,14 @@ pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) 
                     }
                 }
             } else {
-                self.sampler_tables(list, &plan.table_used, compute);
+                if !plan.table_used.is_empty() {
+                    self.sampler_tables(list, &plan.table_used, compute);
+                }
                 None
             };
             STORES.set(true);
-            if made.iter().any(|m| m.1 == u32::MAX) {
+            if plan.lists && made.iter().any(|m| m.1 == u32::MAX) {
+                self.scratch.made = made;
                 once!(
                     "draw: dropped, its tables' lists could not be made (a table nothing described, no scratch memory or \
                      no free slot)"
@@ -88,6 +96,9 @@ pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) 
             let memory = if plan.memory {
                 let writes = writes && meta.stores_by_address;
                 let Some(ready) = self.memory_ready(list, compute, writes) else {
+                    if plan.lists {
+                        self.scratch.made = made;
+                    }
                     once!(
                         "draw: dropped, its shader reads title memory by address and no view heap holds its views"
                     );
@@ -98,40 +109,80 @@ pub(crate) fn bind(&mut self, list: &HostList, p: &HostPipeline, compute: bool) 
                 None
             };
             if let Some((param, dwords)) = stage.user_data {
-                let mut values = std::mem::take(&mut self.scratch.values);
-                values.clear();
-                values.resize(dwords as usize, 0);
-                for u in &t.host.user_data {
-                    if u.root == RootType::Other(crate::ShaderIr::Emit::USER_VIEW_BIAS) {
-                        let roots = if compute {
-                            &self.compute
+                let count = dwords as usize;
+                let has_lists = plan.lists && !made.is_empty();
+                /*Stack-allocate root constants for <=64 DWORDs (covers 100% of D3D12 root signatures) to avoid heap Vec traffic on every draw.*/
+                if count <= 64 {
+                    let mut stack_vals = [0u32; 64];
+                    let values = &mut stack_vals[..count];
+                    for u in &t.host.user_data {
+                        if u.root == RootType::Other(crate::ShaderIr::Emit::USER_VIEW_BIAS) {
+                            let roots = if compute {
+                                &self.compute
+                            } else {
+                                &self.graphics
+                            };
+                            values[u.index as usize] =
+                                view_bias(roots, &self.upload_blocks, u.slot, |a| {
+                                    self.memo.find(a, 1, Asker::ViewBias)
+                                });
+                            continue;
+                        }
+                        if let RootType::Other(kind) = u.root {
+                            values[u.index as usize] =
+                                self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
+                            continue;
+                        }
+                        values[u.index as usize] = if has_lists && u.root == RootType::Table {
+                            match made.iter().find(|m| m.0 == u.slot) {
+                                Some(&(_, offset)) => offset,
+                                None => self.user_value(compute, u.slot, u.root, u.dword),
+                            }
                         } else {
-                            &self.graphics
+                            self.user_value(compute, u.slot, u.root, u.dword)
                         };
-                        values[u.index as usize] =
-                            view_bias(roots, &self.upload_blocks, u.slot, |a| {
-                                self.memo.find(a, 1, Asker::ViewBias)
-                            });
-                        continue;
                     }
-                    if let RootType::Other(kind) = u.root {
-                        values[u.index as usize] =
-                            self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
-                        continue;
+                    // SAFETY: an open list; `values` covers the parameter.
+                    unsafe { self.sent.constants(list, compute, param, values) };
+                } else {
+                    let mut values = std::mem::take(&mut self.scratch.values);
+                    values.clear();
+                    values.resize(count, 0);
+                    for u in &t.host.user_data {
+                        if u.root == RootType::Other(crate::ShaderIr::Emit::USER_VIEW_BIAS) {
+                            let roots = if compute {
+                                &self.compute
+                            } else {
+                                &self.graphics
+                            };
+                            values[u.index as usize] =
+                                view_bias(roots, &self.upload_blocks, u.slot, |a| {
+                                    self.memo.find(a, 1, Asker::ViewBias)
+                                });
+                            continue;
+                        }
+                        if let RootType::Other(kind) = u.root {
+                            values[u.index as usize] =
+                                self.host_word(compute, kind, u.slot, u.dword, memory.as_ref());
+                            continue;
+                        }
+                        values[u.index as usize] = if has_lists && u.root == RootType::Table {
+                            match made.iter().find(|m| m.0 == u.slot) {
+                                Some(&(_, offset)) => offset,
+                                None => self.user_value(compute, u.slot, u.root, u.dword),
+                            }
+                        } else {
+                            self.user_value(compute, u.slot, u.root, u.dword)
+                        };
                     }
-                    let listed = made
-                        .iter()
-                        .find(|m| m.0 == u.slot && u.root == RootType::Table);
-                    values[u.index as usize] = match listed {
-                        Some(&(_, offset)) => offset,
-                        None => self.user_value(compute, u.slot, u.root, u.dword),
-                    };
+                    // SAFETY: an open list; `values` covers the parameter.
+                    unsafe { self.sent.constants(list, compute, param, &values) };
+                    self.scratch.values = values;
                 }
-                // SAFETY: an open list; `values` covers the parameter.
-                unsafe { self.sent.constants(list, compute, param, &values) };
-                self.scratch.values = values;
             }
-            self.scratch.made = made;
+            if plan.lists {
+                self.scratch.made = made;
+            }
 
             let mut arrays = [None; crate::ShaderIr::Emit::Sites::RTAS_VIEWS as usize];
             for (views, srv) in [(&stage.root_cbvs, false), (&stage.root_srvs, true)] {

@@ -70,8 +70,9 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
             let h = self.handle(site, src, false, (11, 0))?;
 
             let shift = self.view_shift(src)?;
-            let mut raw = Vec::new();
-            for k in 0..count {
+            let mut raw = Vec::with_capacity(count as usize);
+            let mut k = 0u32;
+            while k < count {
                 let b = self.cur;
                 let off = self.s.m.i32(4 * k);
                 let a = self.s.m.bin(b, Bin::Add, addr, off);
@@ -79,7 +80,8 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
                     Some(shift) => self.shifted(a, shift),
                     None => a,
                 };
-                let mask = self.s.m.i8(1);
+                let lanes = (count - k).min(4);
+                let mask = self.s.m.i8((1u8 << lanes) - 1);
                 let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
                 let r = self.s.op(
                     b,
@@ -89,9 +91,12 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
                     139,
                     &[h, a, u, mask, al],
                 );
-                let x = self.s.m.extract(b, r, 0);
-                let x = self.as_int(x);
-                raw.push((x, zero));
+                for lane in 0..lanes {
+                    let x = self.s.m.extract(b, r, lane);
+                    let x = self.as_int(x);
+                    raw.push((x, zero));
+                }
+                k += lanes;
             }
             let raw = self.end_guarded(at, &raw);
             let other = self.s.m.cmp(self.cur, Pred::EQ, stride, zero);
@@ -115,14 +120,16 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
             let h = self.handle(site, src, false, (11, 0))?;
 
             let shift = self.view_shift(src)?;
-            for k in 0..count {
+            let mut k = 0u32;
+            while k < count {
                 let off = self.s.m.i32(4 * k);
                 let a = self.s.m.bin(c, Bin::Add, addr, off);
                 let a = match shift {
                     Some(shift) => self.shifted(a, shift),
                     None => a,
                 };
-                let mask = self.s.m.i8(1);
+                let lanes = (count - k).min(4);
+                let mask = self.s.m.i8((1u8 << lanes) - 1);
                 let (u, al) = (self.s.m.undef(self.s.t.i32), self.s.m.i32(4));
                 let r = self.s.op(
                     c,
@@ -132,9 +139,12 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
                     139,
                     &[h, a, u, mask, al],
                 );
-                let x = self.s.m.extract(c, r, 0);
-                let x = self.as_int(x);
-                self.write(inst, Reg::S(code + k as u8), x, None);
+                for lane in 0..lanes {
+                    let x = self.s.m.extract(c, r, lane);
+                    let x = self.as_int(x);
+                    self.write(inst, Reg::S(code + (k + lane) as u8), x, None);
+                }
+                k += lanes;
             }
             return Ok(());
         }

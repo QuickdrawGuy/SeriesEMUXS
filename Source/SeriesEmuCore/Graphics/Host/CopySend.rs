@@ -114,6 +114,7 @@ impl Host {
         self.copies_behind_tiles();
         self.copies_behind_graphics();
         self.copy_send(number, &copies);
+        self.signal_copies();
         crate::Graphics::Pieces::sent(&copies);
 
         for c in copies {
@@ -279,11 +280,13 @@ impl Host {
             state: D3D12_RESOURCE_STATES,
         }
 
-        fn find(seen: &mut Vec<Seen>, hosted: &std::sync::Arc<Hosted>) -> Option<usize> {
-            if let Some(i) = seen
-                .iter()
-                .position(|s| std::sync::Arc::ptr_eq(&s.hosted, hosted))
-            {
+        fn find(
+            seen: &mut Vec<Seen>,
+            index: &mut std::collections::HashMap<usize, usize>,
+            hosted: &std::sync::Arc<Hosted>,
+        ) -> Option<usize> {
+            let key = std::sync::Arc::as_ptr(hosted) as usize;
+            if let Some(&i) = index.get(&key) {
                 return Some(i);
             }
             let texture = hosted
@@ -294,12 +297,14 @@ impl Host {
             } else {
                 D3D12_RESOURCE_STATE_COPY_DEST
             };
+            let i = seen.len();
             seen.push(Seen {
                 hosted: std::sync::Arc::clone(hosted),
                 texture,
                 state,
             });
-            Some(seen.len() - 1)
+            index.insert(key, i);
+            Some(i)
         }
         #[inline]
         fn move_to(
@@ -320,12 +325,91 @@ impl Host {
         };
         crate::Graphics::CardZones::layer(&list, true, "layer: mip handles' copies");
         let mut seen: Vec<Seen> = Vec::with_capacity(ops.len());
+        let mut index: std::collections::HashMap<usize, usize> =
+            std::collections::HashMap::with_capacity(ops.len());
         let mut shows = Vec::new();
         let mut buffers = Vec::new();
         // SAFETY: list's previous submission finished; live textures and upload buffers.
         let sent = unsafe {
             (|| -> windows::core::Result<()> {
-                let mut barriers = Vec::with_capacity(8);
+                // Wave-batched resolution: group consecutive compatible ops so all
+                // state transitions for a wave flush in a single ResourceBarrier call.
+                let mut barriers = Vec::with_capacity(ops.len().min(64));
+                enum WaveOp<'a> {
+                    Upload {
+                        dst: usize,
+                        buffer: &'a ID3D12Resource,
+                        copies: &'a [(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)],
+                    },
+                    Copy {
+                        src: usize,
+                        dst: usize,
+                        subresources: &'a [(u32, u32)],
+                    },
+                }
+                let mut wave: Vec<WaveOp<'_>> = Vec::with_capacity(ops.len().min(64));
+                let flush_wave = |list: &ID3D12GraphicsCommandList,
+                                  seen: &[Seen],
+                                  barriers: &mut Vec<D3D12_RESOURCE_BARRIER>,
+                                  wave: &mut Vec<WaveOp<'_>>| {
+                    if !barriers.is_empty() {
+                        list.ResourceBarrier(barriers);
+                        barriers.clear();
+                    }
+                    for w in wave.drain(..) {
+                        match w {
+                            WaveOp::Upload {
+                                dst,
+                                buffer,
+                                copies,
+                            } => {
+                                for &(subresource, footprint) in copies {
+                                    let to = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[dst].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                                            SubresourceIndex: subresource,
+                                        },
+                                    };
+                                    let from = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(buffer),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                                            PlacedFootprint: footprint,
+                                        },
+                                    };
+                                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                                }
+                            }
+                            WaveOp::Copy {
+                                src,
+                                dst,
+                                subresources,
+                            } => {
+                                for &(source, destination) in subresources {
+                                    let to = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[dst].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                                            SubresourceIndex: destination,
+                                        },
+                                    };
+                                    let from = D3D12_TEXTURE_COPY_LOCATION {
+                                        pResource: std::mem::transmute_copy(&seen[src].texture),
+                                        Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+                                        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                                            SubresourceIndex: source,
+                                        },
+                                    };
+                                    list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
+                                }
+                            }
+                        }
+                    }
+                };
+
+                // Track per-wave desired state per texture to detect read-after-write hazards.
+                let mut wave_state: Vec<Option<D3D12_RESOURCE_STATES>> = Vec::with_capacity(ops.len());
                 for op in &ops {
                     match op {
                         Op::Upload {
@@ -334,76 +418,64 @@ impl Host {
                             copies,
                         } => {
                             buffers.push(buffer.clone());
-                            let Some(i) = find(&mut seen, into) else {
+                            let Some(i) = find(&mut seen, &mut index, into) else {
                                 continue;
                             };
+                            if wave_state.len() <= i {
+                                wave_state.resize(i + 1, None);
+                            }
+                            if let Some(prev) = wave_state[i]
+                                && prev != D3D12_RESOURCE_STATE_COPY_DEST
+                            {
+                                flush_wave(&list, &seen, &mut barriers, &mut wave);
+                                wave_state.fill(None);
+                            }
                             move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
-                            if !barriers.is_empty() {
-                                list.ResourceBarrier(&barriers);
-                                barriers.clear();
-                            }
-                            for &(subresource, footprint) in copies {
-                                let to = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[i].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                                        SubresourceIndex: subresource,
-                                    },
-                                };
-                                let from = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(buffer),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                                        PlacedFootprint: footprint,
-                                    },
-                                };
-                                list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-                            }
+                            wave_state[i] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
+                            wave.push(WaveOp::Upload {
+                                dst: i,
+                                buffer,
+                                copies,
+                            });
                         }
                         Op::Copy {
                             from,
                             into,
                             subresources,
                         } => {
-                            let (Some(f), Some(i)) = (find(&mut seen, from), find(&mut seen, into))
-                            else {
+                            let (Some(f), Some(i)) = (
+                                find(&mut seen, &mut index, from),
+                                find(&mut seen, &mut index, into),
+                            ) else {
                                 continue;
                             };
-                            move_to(
-                                &mut seen,
-                                f,
-                                D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                &mut barriers,
-                            );
+                            let max_idx = f.max(i);
+                            if wave_state.len() <= max_idx {
+                                wave_state.resize(max_idx + 1, None);
+                            }
+                            let conflict = matches!(wave_state[f], Some(s) if s != D3D12_RESOURCE_STATE_COPY_SOURCE)
+                                || matches!(wave_state[i], Some(s) if s != D3D12_RESOURCE_STATE_COPY_DEST);
+                            if conflict {
+                                flush_wave(&list, &seen, &mut barriers, &mut wave);
+                                wave_state.fill(None);
+                            }
+                            move_to(&mut seen, f, D3D12_RESOURCE_STATE_COPY_SOURCE, &mut barriers);
                             move_to(&mut seen, i, D3D12_RESOURCE_STATE_COPY_DEST, &mut barriers);
-                            if !barriers.is_empty() {
-                                list.ResourceBarrier(&barriers);
-                                barriers.clear();
-                            }
-                            for &(source, destination) in subresources {
-                                let to = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[i].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                                        SubresourceIndex: destination,
-                                    },
-                                };
-                                let from = D3D12_TEXTURE_COPY_LOCATION {
-                                    pResource: std::mem::transmute_copy(&seen[f].texture),
-                                    Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-                                    Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-                                        SubresourceIndex: source,
-                                    },
-                                };
-                                list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
-                            }
+                            wave_state[f] = Some(D3D12_RESOURCE_STATE_COPY_SOURCE);
+                            wave_state[i] = Some(D3D12_RESOURCE_STATE_COPY_DEST);
+                            wave.push(WaveOp::Copy {
+                                src: f,
+                                dst: i,
+                                subresources,
+                            });
                         }
                         Op::Shows { handle, hosted } => {
-                            let _ = find(&mut seen, hosted);
+                            let _ = find(&mut seen, &mut index, hosted);
                             shows.push((*handle, std::sync::Arc::clone(hosted)));
                         }
                     }
                 }
+                flush_wave(&list, &seen, &mut barriers, &mut wave);
                 for i in 0..seen.len() {
                     let rest = seen[i].hosted.rest();
                     move_to(&mut seen, i, rest, &mut barriers);

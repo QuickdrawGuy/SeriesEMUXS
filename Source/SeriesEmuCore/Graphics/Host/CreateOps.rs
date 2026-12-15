@@ -537,7 +537,15 @@ pub(in crate::Graphics::Host) fn enhanced_barriers(device: &ID3D12Device) -> win
         })
 }
 
-pub(in crate::Graphics::Host) const HELD_LATELY: usize = 8;
+pub(in crate::Graphics::Host) const HELD_LATELY: usize = 16;
+
+pub(in crate::Graphics::Host) const KEPT_LATELY: usize = 8;
+
+pub(in crate::Graphics::Host) const DIRTY_NAMED: u32 = 1 << 0;
+pub(in crate::Graphics::Host) const DIRTY_AWAY: u32 = 1 << 1;
+pub(in crate::Graphics::Host) const DIRTY_TWINS: u32 = 1 << 2;
+pub(in crate::Graphics::Host) const DIRTY_PIPELINES: u32 = 1 << 3;
+pub(in crate::Graphics::Host) const DIRTY_SCRATCH: u32 = 1 << 4;
 
 pub(crate) struct HostList {
     pub(crate) list: ID3D12GraphicsCommandList,
@@ -547,6 +555,12 @@ pub(crate) struct HostList {
     pub(in crate::Graphics::Host) deferred: Mutex<Deferred>,
 
     pub(in crate::Graphics::Host) held_lately: [std::sync::atomic::AtomicUsize; HELD_LATELY],
+
+    pub(in crate::Graphics::Host) kept_lately: [std::sync::atomic::AtomicUsize; KEPT_LATELY],
+
+    pub(in crate::Graphics::Host) textures_lately: [std::sync::atomic::AtomicUsize; KEPT_LATELY],
+
+    pub(in crate::Graphics::Host) dirty_mask: std::sync::atomic::AtomicU32,
 
     pub(in crate::Graphics::Host) scratch: Mutex<Scratch>,
 

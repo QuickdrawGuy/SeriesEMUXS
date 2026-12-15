@@ -69,7 +69,7 @@ impl Figures {
         target_for(
             self.budget,
             margin_least(),
-            small_card_overhead(),
+            small_card_overhead_for(self.budget),
             extra_headroom,
             shared_or_commit_tight(),
         )
@@ -145,6 +145,20 @@ impl BudgetSmoother {
 }
 
 #[inline(always)]
+fn small_card_overhead_for(budget: u64) -> u64 {
+    const TINY_VRAM: u64 = 4608 << 20;
+    const SIX_GB_VRAM: u64 = 6656 << 20;
+    let base = small_card_overhead();
+    if budget > 0 && budget <= TINY_VRAM {
+        base.min(512 << 20)
+    } else if budget > 0 && budget <= SIX_GB_VRAM {
+        base.min(768 << 20)
+    } else {
+        base
+    }
+}
+
+#[inline(always)]
 fn small_card_overhead() -> u64 {
     static OVERHEAD: OnceLock<u64> = OnceLock::new();
     *OVERHEAD.get_or_init(init_small_card_overhead)
@@ -203,8 +217,14 @@ fn target_for(
     let base_margin = (budget >> 4).max(margin_floor);
     let full = budget.saturating_sub(base_margin);
     let target = if budget < SMALL_CARD_BUDGET {
-        let small_card_target = if small_overhead > 0 {
-            budget.saturating_sub(small_overhead).min(full)
+        const TINY_VRAM: u64 = 4608 << 20;
+        let scaled_overhead = if budget <= TINY_VRAM {
+            small_overhead.min(512 << 20)
+        } else {
+            small_overhead
+        };
+        let small_card_target = if scaled_overhead > 0 {
+            budget.saturating_sub(scaled_overhead).min(full)
         } else {
             full
         };
@@ -561,7 +581,7 @@ pub(crate) fn may_place(bytes: u64) -> bool {
     let limit = place_limit_for(
         f,
         margin_least(),
-        small_card_overhead(),
+        small_card_overhead_for(f.budget),
         extra_headroom,
         shared_or_commit_tight(),
     );

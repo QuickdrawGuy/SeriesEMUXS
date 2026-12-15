@@ -113,8 +113,8 @@ pub(in crate::Graphics::MemoryManagement::Pager) const fn auto_budget(
     }
     else
     {
-        /*Silent 4 GB tier: ~1.33 GB w/ FG, ~1.50 GB w/o FG.*/
-        if frame_gen { (1, 3) } else { (3, 8) }
+        /*Silent 4 GB tier: ~0.82 GB w/ FG, ~1.02 GB w/o FG so render targets + DWM fit inside a ~3.2 GB DXGI budget.*/
+        if frame_gen { (1, 5) } else { (1, 4) }
     };
     (card / den * num) & !0xFFFF
 }

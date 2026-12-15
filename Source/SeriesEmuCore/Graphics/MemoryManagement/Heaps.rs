@@ -35,8 +35,12 @@ const STEP: u64 = 64 << 10;
 
 #[inline]
 fn max_growth_for_host() -> u64 {
-    let small_vram = crate::Graphics::CardMemory::figures()
-        .is_some_and(|f| f.budget > 0 && f.budget <= (12 << 30));
+    let budget = crate::Graphics::CardMemory::figures().map_or(0, |f| f.budget);
+    if budget > 0 && budget <= (4608 << 20) {
+        /*4 GB VRAM tier: keep slabs fixed at 16 MB (no 32 MB doubling) to prevent VRAM jumps.*/
+        return 0;
+    }
+    let small_vram = budget > 0 && budget <= (12 << 30);
     let small_ram = crate::Graphics::Pipeline::host_memory_status()
         .is_some_and(|(total, _, _)| total > 0 && total <= (24 << 30));
     if small_vram || small_ram {
