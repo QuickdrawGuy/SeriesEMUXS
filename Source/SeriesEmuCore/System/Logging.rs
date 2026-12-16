@@ -1,8 +1,5 @@
-//! Crash timestamps and bounded, asynchronous SeriesEMUXS session diagnostics.
-
-#[path = "Logging/SessionLog.rs"]
-mod SessionLog;
-pub use SessionLog::{BeginSession, GpuTimesRequested, IsActive};
+//! Time stamps for crash report names. SeriesEmu keeps no run logs: the
+//! only file it writes about itself is a crash report (`exec::crash`).
 
 /// `YYYYMMDD-HHMMSS` (UTC) for `secs` seconds since the Unix epoch.
 pub fn StampUtc(secs: u64) -> String
