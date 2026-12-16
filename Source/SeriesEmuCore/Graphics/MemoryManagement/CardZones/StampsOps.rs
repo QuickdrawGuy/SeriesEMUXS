@@ -5,7 +5,7 @@ pub(crate) const START: &str = "list start, before a draw or dispatch";
 pub(crate) fn times() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
-        crate::System::Logging::GpuTimesRequested()
+        Err::<String, std::env::VarError>(std::env::VarError::NotPresent).is_ok_and(|value| !value.is_empty() && value != "0")
     })
 }
 
