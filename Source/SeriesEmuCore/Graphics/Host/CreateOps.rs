@@ -392,10 +392,11 @@ pub(in crate::Graphics::Host) fn create() -> windows::core::Result<Host> {
         }
         let (device, selected_adapter) = crate::Graphics::Device::create_host_device()?;
         // The card's maker, for the translations AMD's shader compiler needs in another form.
-        let amd = selected_adapter.as_ref().is_some_and(|a| {
-            let name = a.name.to_ascii_uppercase();
-            name.contains("RADEON") || name.starts_with("AMD ")
-        });
+        let amd = crate::Graphics::Device::adapter_vendor_id() == 0x1002
+            || selected_adapter.as_ref().is_some_and(|a| {
+                let name = a.name.to_ascii_uppercase();
+                name.contains("RADEON") || name.starts_with("AMD ")
+            });
         crate::ShaderIr::Emit::set_host_amd(amd);
         crate::Graphics::Pipelines::Samplers::prime(&device);
         enhanced_barriers(&device)?;

@@ -115,12 +115,19 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
                 return S_OK;
             }
         }
-        // Low-overhead WaitOnAddress blocking wait on the fence value itself.
+        // Low-overhead WaitOnAddress blocking wait on the fence value itself,
+        // waking periodically to settle late submissions so it cannot deadlock.
         fence.blocking_waiters.fetch_add(1, Ordering::SeqCst);
         loop {
             let current = fence.value.load(Ordering::Acquire);
             if current >= value {
                 break;
+            }
+            if crate::Graphics::Host::late() {
+                crate::Graphics::Host::settle_for_fence();
+                if fence.value.load(Ordering::Acquire) >= value {
+                    break;
+                }
             }
             let mut observed = current;
             // SAFETY: `&fence.value` and `&observed` are valid 8-byte aligned u64 locations.
@@ -129,7 +136,7 @@ extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c
                     (&raw const fence.value).cast(),
                     (&raw mut observed).cast(),
                     std::mem::size_of::<u64>(),
-                    windows_sys::Win32::System::Threading::INFINITE,
+                    200,
                 );
             }
         }

@@ -67,11 +67,16 @@ impl Read {
                         | LAYOUT_COMPUTE_UNORDERED_ACCESS
                 )
             };
-            let [from, to] = r.layout;
-            if unordered(to) && !unordered(from) && from != LAYOUT_UNDEFINED {
-                self.twins.push((true, at, twin, r.sub));
-            } else if unordered(from) && !unordered(to) && to != LAYOUT_UNDEFINED {
-                self.twins.push((false, at, twin, r.sub));
+            let discard = (r.flags
+                & windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_BARRIER_FLAG_DISCARD.0 as u32)
+                != 0;
+            if !discard {
+                let [from, to] = r.layout;
+                if unordered(to) && !unordered(from) && from != LAYOUT_UNDEFINED {
+                    self.twins.push((true, at, twin, r.sub));
+                } else if unordered(from) && !unordered(to) && to != LAYOUT_UNDEFINED {
+                    self.twins.push((false, at, twin, r.sub));
+                }
             }
         }
         self.textures.push(Texture {

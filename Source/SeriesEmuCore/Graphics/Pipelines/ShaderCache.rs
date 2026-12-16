@@ -99,7 +99,7 @@ pub fn use_shader_cache(dir: PathBuf) {
     }
 }
 
-const SHADER_CACHE_FORMAT_TAG: &[u8] = b"semu-vsh1-format-v2";
+const SHADER_CACHE_FORMAT_TAG: &[u8] = b"semu-vsh1-format-v4";
 
 fn normalized_bool(option: Option<crate::System::LaunchOptions::LaunchOption>, default_on: bool) -> u8 {
     let raw = option.and_then(crate::System::LaunchOptions::Get).filter(|s| !s.trim().is_empty());

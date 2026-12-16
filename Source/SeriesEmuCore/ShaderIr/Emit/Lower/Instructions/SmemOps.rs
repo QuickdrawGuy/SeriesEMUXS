@@ -117,6 +117,11 @@ pub(in crate::ShaderIr::Emit::Lower) fn smem(&mut self, inst: &Inst, site: Site)
             return Ok(());
         }
         if matches!(kind, Some(u) if u.kind == ResourceType::Srv) {
+            if crate::ShaderIr::Emit::ByHash::current_lowering().bounded_scalar_reads
+                && !matches!(addr, V::Const(_))
+            {
+                self.note_slot(src);
+            }
             let h = self.handle(site, src, false, (11, 0))?;
 
             let shift = self.view_shift(src)?;

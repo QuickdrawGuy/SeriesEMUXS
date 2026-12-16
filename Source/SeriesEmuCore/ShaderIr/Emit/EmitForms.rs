@@ -16,19 +16,27 @@ pub(in crate::ShaderIr::Emit) fn emit_forms(
 
     let _lowering = ByHash::enter_lowering(ByHash::lowering(c));
 
-    let original = emit_program(c, native, p, st, io, res);
+    let rule = ByHash::rule(c);
+    let cs_wave32 = native.stage == HwStage::Cs && native.wave64 && Lower::host_uses_wave32();
 
-    // A program named by by hash lane pairs comes out in lane pairs first: each host
-    // thread carries two console lanes, so one host wave is one console wave. Its other
-    // forms translate cleanly and are the ones that read wrong.
-    if ByHash::want_lane_pairs(c)
-        && native.stage == HwStage::Cs
-        && native.wave64
-        && Lower::host_uses_wave32()
+    /*Honor per-hash local-wave override before general forms.*/
+    if cs_wave32
+        && rule == Some(ByHash::Rule::LocalWaves)
+        && Lower::wave_local(p, st).is_ok()
+        && let Ok((shader, wave, _)) = Lower::with_local_waves(|| emit_program(c, native, p, st, io, res))
+        && wave != Some(64)
+    {
+        return Ok((shader, wave));
+    }
+
+    /*Honor per-hash lane-pair override before general forms.*/
+    if cs_wave32
+        && ByHash::want_lane_pairs(c)
         && matches!(
             native.io,
             crate::ShaderIr::Native::StageIo::Cs(cs)
-                if cs.lds_bytes() == 0 && cs.threads.iter().product::<u32>().is_multiple_of(64)
+                if (cs.lds_bytes() == 0 || cs.threads.iter().product::<u32>() == 64)
+                    && cs.threads.iter().product::<u32>().is_multiple_of(64)
         )
         && let Ok((shader, wave, _)) =
             lane_pairs(c, native, p, st.wide.is_empty().then_some(st), Some(io))
@@ -36,6 +44,8 @@ pub(in crate::ShaderIr::Emit) fn emit_forms(
     {
         return Ok((shader, wave));
     }
+
+    let original = emit_program(c, native, p, st, io, res);
 
     let stuck = match &original {
         Ok((_, wave, _)) => *wave == Some(64),
@@ -46,6 +56,36 @@ pub(in crate::ShaderIr::Emit) fn emit_forms(
     let exact_only = matches!(&original, Err(ShaderError::Unsupported { what, .. }) if *what == Lower::MASK_ELSEWHERE);
     if stuck && native.stage == HwStage::Cs && native.wave64 && host_uses_wave32() {
         let done = |r: &Result<(HostShader, Option<u32>, Vec<usize>), ShaderError>| matches!(r, Ok((_, wave, _)) if *wave != Some(64));
+
+        let single_wave = matches!(
+            native.io,
+            crate::ShaderIr::Native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() == 64
+        );
+        if single_wave && matches!(rule, Some(ByHash::Rule::WaveWide | ByHash::Rule::WaveWideMade)) {
+            let pre = st.wide.is_empty().then_some((st, io, res));
+            let widened = if rule == Some(ByHash::Rule::WaveWideMade) {
+                Lower::with_made(|| widen_with(c, native, p, pre, false, false))
+            } else {
+                widen_with(c, native, p, pre, false, false)
+            };
+            if done(&widened) {
+                return widened.map(|(shader, wave, _)| (shader, wave));
+            }
+        }
+        if single_wave && rule == Some(ByHash::Rule::ConsoleBranches) {
+            let pre = st.wide.is_empty().then_some((st, io, res));
+            let made = Lower::with_console_branches(|| {
+                Lower::with_made(|| widen_with(c, native, p, pre, true, true))
+            });
+            if done(&made) {
+                return made.map(|(shader, wave, _)| (shader, wave));
+            }
+            let widened =
+                Lower::with_console_branches(|| widen_with(c, native, p, pre, true, true));
+            if done(&widened) {
+                return widened.map(|(shader, wave, _)| (shader, wave));
+            }
+        }
 
         let idiom = |p: &IrCore::Program, st: &Structure::Structured| Lower::wave_local(p, st).is_ok();
 
@@ -259,8 +299,10 @@ pub(in crate::ShaderIr::Emit) fn safe_single_wave_loops(
     }
     let counted = Counted::Counted::new(p);
 
-    let alike: Option<Alike::Alike> = None;
-    let _ = &res.waterfall.reads;
+    let alike = ByHash::current_lowering()
+        .alike
+        .then(|| Alike::find(p, st, &res.waterfall.reads))
+        .flatten();
     let is_uniform_without_widen = |u: usize| -> bool {
         if wide.contains(&u) || more.contains(&u) {
             return false;

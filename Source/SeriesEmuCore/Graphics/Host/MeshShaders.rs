@@ -373,6 +373,10 @@ impl Host {
         let heap_len = heap.as_ref().map_or(0, |(c, _)| c.len());
         let total = piece_len + up.len() + heap_len;
         if total > 0 {
+            if piece_len == 0 {
+                /*Synchronize copy queue behind graphics even when only owned/heap copies are queued.*/
+                self.copies_behind_graphics();
+            }
             let mut merged = Vec::with_capacity(total);
             merged.extend(pieces);
             for send in &up {

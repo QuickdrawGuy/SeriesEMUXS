@@ -8,7 +8,8 @@ pub(in crate::ShaderIr::Emit) fn wave_local(p: &Program, st: &Structured) -> Res
     const MIXED: Why = "a value that depends on the wave on some paths only";
     const EFFECT: Why = "a write by the wave's first lane other than its reservation";
 
-    let lds_counter = OWN_BARRIERS.get()
+    let lds_counter = (OWN_BARRIERS.get()
+        || crate::ShaderIr::Emit::ByHash::current_lowering().own_barriers.is_some())
         && p.blocks
             .iter()
             .flat_map(|b| &b.insts)

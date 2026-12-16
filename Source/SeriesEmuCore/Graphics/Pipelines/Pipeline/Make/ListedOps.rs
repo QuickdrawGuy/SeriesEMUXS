@@ -5,6 +5,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn listed() {
     super::super::Blobs::set_preload_priority(true);
     let spawned = std::thread::Builder::new()
         .name("SeriesEmu-pipelines-listed".into())
+        .stack_size(8 << 20)
         .spawn(|| {
             crate::System::Threads::hint_background();
             let began = Instant::now();

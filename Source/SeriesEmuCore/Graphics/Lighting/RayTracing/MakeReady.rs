@@ -1,6 +1,15 @@
 use super::*;
 
-pub(in crate::Graphics::Lighting::RayTracing) fn pool_bytes() -> u64 {
+pub(in crate::Graphics::Lighting::RayTracing) const POOL_MB: u64 = 512;
+pub(in crate::Graphics::Lighting::RayTracing) const POOL_CHUNK: u64 = 1 << 20;
+pub(in crate::Graphics::Lighting::RayTracing) const BLOCK_CHUNK: u64 = 64 << 10;
+
+pub(crate) const SLOT_POOL: u8 = 254;
+pub(crate) const SLOT_INSTANCES: u8 = crate::ShaderIr::Emit::Sites::SLOT_RTAS;
+pub(in crate::Graphics::Lighting::RayTracing) const NONE: u32 = u32::MAX;
+
+pub(in crate::Graphics::Lighting::RayTracing) fn pool_bytes() -> u64
+{
     let mb = crate::System::LaunchOptions::Var(
         crate::System::LaunchOptions::LaunchOption::RtPositionsMb,
     )
@@ -11,27 +20,21 @@ pub(in crate::Graphics::Lighting::RayTracing) fn pool_bytes() -> u64 {
     mb << 20
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) const POOL_MB: u64 = 512;
-pub(in crate::Graphics::Lighting::RayTracing) const POOL_CHUNK: u64 = 1 << 20;
-pub(in crate::Graphics::Lighting::RayTracing) const BLOCK_CHUNK: u64 = 64 << 10;
-
-pub(crate) const SLOT_POOL: u8 = 254;
-pub(crate) const SLOT_INSTANCES: u8 = crate::ShaderIr::Emit::Sites::SLOT_RTAS;
-
 #[inline(always)]
-pub(crate) fn instances_view(slot: u8) -> Option<usize> {
+pub(crate) fn instances_view(slot: u8) -> Option<usize>
+{
     let k = slot.checked_sub(SLOT_INSTANCES)?;
     (k < crate::ShaderIr::Emit::Sites::RTAS_VIEWS).then_some(usize::from(k))
 }
 
 #[inline(always)]
-pub(crate) fn is_positions_slot(slot: u8) -> bool {
+pub(crate) fn is_positions_slot(slot: u8) -> bool
+{
     slot == SLOT_POOL || instances_view(slot).is_some()
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) const NONE: u32 = u32::MAX;
-
-pub(in crate::Graphics::Lighting::RayTracing) struct Ready {
+pub(in crate::Graphics::Lighting::RayTracing) struct Ready
+{
     pub(in crate::Graphics::Lighting::RayTracing) device: ID3D12Device5,
     pub(in crate::Graphics::Lighting::RayTracing) decode: Pass,
     pub(in crate::Graphics::Lighting::RayTracing) positions: Pass,
@@ -40,7 +43,8 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Ready {
     pub(in crate::Graphics::Lighting::RayTracing) copies: Copies,
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) struct Copies {
+pub(in crate::Graphics::Lighting::RayTracing) struct Copies
+{
     pub(in crate::Graphics::Lighting::RayTracing) _pool: ID3D12Resource,
     pub(in crate::Graphics::Lighting::RayTracing) gpu: u64,
     pub(in crate::Graphics::Lighting::RayTracing) triangles: Pass,
@@ -48,9 +52,8 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Copies {
     pub(in crate::Graphics::Lighting::RayTracing) instances: Pass,
 }
 
-// SAFETY: D3D12 objects are free-threaded.
+/*D3D12 objects are free-threaded*/
 unsafe impl Send for Ready {}
-// SAFETY: as above.
 unsafe impl Sync for Ready {}
 
 pub(in crate::Graphics::Lighting::RayTracing) static READY: OnceLock<Option<Ready>> =
@@ -58,9 +61,11 @@ pub(in crate::Graphics::Lighting::RayTracing) static READY: OnceLock<Option<Read
 
 #[cold]
 #[inline(never)]
-fn init_ready() -> Option<Ready> {
+fn init_ready() -> Option<Ready>
+{
     let r = make_ready();
-    if r.is_none() {
+    if r.is_none()
+    {
         tracing::warn!(
             "host ray tracing: off, app build, rehydrate and copy calls make no structures, and the \
              dispatches of the programs translated with host queries are dropped"
@@ -70,23 +75,26 @@ fn init_ready() -> Option<Ready> {
 }
 
 #[inline(always)]
-pub(in crate::Graphics::Lighting::RayTracing) fn ready() -> Option<&'static Ready> {
-    if !crate::ShaderIr::Emit::hw_rt() || !crate::Graphics::Bvh::hooked() {
+pub(in crate::Graphics::Lighting::RayTracing) fn ready() -> Option<&'static Ready>
+{
+    if !crate::ShaderIr::Emit::hw_rt() || !crate::Graphics::Bvh::hooked()
+    {
         return None;
     }
     READY.get_or_init(init_ready).as_ref()
 }
 
 #[inline(always)]
-pub(in crate::Graphics::Lighting::RayTracing) fn made() -> Option<&'static Ready> {
+pub(in crate::Graphics::Lighting::RayTracing) fn made() -> Option<&'static Ready>
+{
     READY.get().and_then(Option::as_ref)
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn make_ready() -> Option<Ready> {
+pub(in crate::Graphics::Lighting::RayTracing) fn make_ready() -> Option<Ready>
+{
     let _zone = crate::Profiling::zone!("ray tracing: set-up");
     let host = host()?;
     let mut options = D3D12_FEATURE_DATA_D3D12_OPTIONS5::default();
-    // SAFETY: valid feature query struct.
     let asked = unsafe {
         host.device.CheckFeatureSupport(
             D3D12_FEATURE_D3D12_OPTIONS5,
@@ -94,44 +102,36 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_ready() -> Option<Ready> {
             size_of_val(&options) as u32,
         )
     };
-    let tier = if asked.is_ok() {
-        options.RaytracingTier.0
-    } else {
-        0
-    };
+    let tier = if asked.is_ok() { options.RaytracingTier.0 } else { 0 };
     TIER.store(tier as u64, Ordering::Relaxed);
-    tracing::info!(
-        tier = format_args!("{}.{}", tier / 10, tier % 10),
-        "host ray tracing: the device's ray-tracing tier"
-    );
-    if tier < D3D12_RAYTRACING_TIER_1_1.0 {
+    if tier < D3D12_RAYTRACING_TIER_1_1.0
+    {
         tracing::warn!(
             "host ray tracing: needs tier 1.1 (inline ray queries, the tier-1.1 vertex formats)"
         );
         return None;
     }
+
     let device = host.device.cast::<ID3D12Device5>().ok()?;
     let decode = pass(&host.device, "packed indices", DECODE, &DECODE_ROOT)?;
-    let positions = pass(&host.device, "quantised positions", POSITIONS, &DECODE_ROOT)?;
+    let positions = pass(&host.device, "quantised positions", POSITIONS, &POSITIONS_ROOT)?;
     let size = pool_bytes();
-    let Some(copies) = make_copies(&host.device, size) else {
+    let Some(copies) = make_copies(&host.device, size) else
+    {
         tracing::warn!(
             mb = size >> 20,
             "host ray tracing: the positions' pool or passes could not be made"
         );
         return None;
     };
-    tracing::info!(
-        mb = size >> 20,
-        "host ray tracing: on, the triangles' positions are copied into a pool"
-    );
+
     let dwords = COUNTS_DWORDS;
     let (counts, data) =
         host.shared_buffer(crate::Graphics::HostMemory::Pool::RayTracing, u64::from(dwords) << 2)?;
     crate::Graphics::Host::name(&counts, || "host ray tracing counts".into());
-    // SAFETY: fresh mapping sized for `dwords * 4` bytes.
     unsafe { std::ptr::write_bytes(data, 0, (dwords as usize) << 2) };
     let empty = make_empty(host, &device)?;
+
     Some(Ready {
         device,
         decode,
@@ -145,7 +145,8 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_ready() -> Option<Ready> {
 pub(in crate::Graphics::Lighting::RayTracing) fn make_copies(
     device: &ID3D12Device,
     size: u64,
-) -> Option<Copies> {
+) -> Option<Copies>
+{
     let triangles = pass(device, "triangle positions", TRIANGLES, &TRIANGLES_ROOT)?;
     let copy = pass(device, "copies of positions", COPY, &COPY_ROOT)?;
     let instances = pass(
@@ -154,6 +155,7 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_copies(
         INSTANCES,
         &INSTANCES_ROOT,
     )?;
+
     const WHAT: &str = "ray tracing positions' pool";
     let sparse = Sparse::new(
         size,
@@ -161,31 +163,31 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_copies(
         D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
         Class::Positions,
     );
-    let (pool, effective_size) = match &sparse {
-        Some(s) => {
+    let (pool, effectiveSize) = match &sparse
+    {
+        Some(s) =>
+        {
             crate::Graphics::Host::note_buffer(WHAT, s.resource(), size);
             (s.resource().clone(), size)
         }
-        None => {
+        None =>
+        {
             crate::Graphics::Sparse::whole(Class::Positions);
-            let small_vram = crate::Graphics::Host::host()
+            let smallVram = crate::Graphics::Host::host()
                 .and_then(|h| h.dedicated_vram_mb())
                 .is_some_and(|mb| mb <= 8192);
-            let fallback_size = if small_vram {
-                size.min(256 << 20)
-            } else {
-                size
-            };
+            let fallbackSize = if smallVram { size.min(256 << 20) } else { size };
             (
-                buffer(fallback_size, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, WHAT)?,
-                fallback_size,
+                buffer(fallbackSize, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, WHAT)?,
+                fallbackSize,
             )
         }
     };
+
     crate::Graphics::Host::name(&pool, || "host ray tracing: the positions' pool".into());
-    // SAFETY: live D3D12 buffer.
     let gpu = unsafe { pool.GetGPUVirtualAddress() };
-    *ranges() = Some(Pool::new(effective_size, sparse));
+    *ranges() = Some(Pool::new(effectiveSize, sparse));
+
     Some(Copies {
         _pool: pool,
         gpu,
@@ -205,7 +207,8 @@ const _: () = assert!(COUNT_DWORDS <= POSITION_COUNTS_AT);
 pub(in crate::Graphics::Lighting::RayTracing) const COUNTS_DWORDS: u32 =
     POSITION_COUNTS_AT + POSITION_COUNTS;
 
-pub(crate) struct Range {
+pub(crate) struct Range
+{
     pub(in crate::Graphics::Lighting::RayTracing) at: u64,
     pub(in crate::Graphics::Lighting::RayTracing) len: u64,
     pub(in crate::Graphics::Lighting::RayTracing) triangles: u64,
@@ -213,10 +216,13 @@ pub(crate) struct Range {
     pub(in crate::Graphics::Lighting::RayTracing) span: Option<Span>,
 }
 
-impl Drop for Range {
+impl Drop for Range
+{
     #[inline]
-    fn drop(&mut self) {
-        if let Some(p) = ranges().as_mut() {
+    fn drop(&mut self)
+    {
+        if let Some(p) = ranges().as_mut()
+        {
             p.give(self);
         }
     }
@@ -226,23 +232,28 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Runs(
     pub(in crate::Graphics::Lighting::RayTracing) BTreeMap<u64, u64>,
 );
 
-impl Runs {
-    pub(in crate::Graphics::Lighting::RayTracing) fn new(len: u64) -> Runs {
+impl Runs
+{
+    pub(in crate::Graphics::Lighting::RayTracing) fn new(len: u64) -> Runs
+    {
         Runs(BTreeMap::from([(0, len)]))
     }
 
     #[inline]
-    pub(in crate::Graphics::Lighting::RayTracing) fn take(&mut self, len: u64) -> Option<u64> {
+    pub(in crate::Graphics::Lighting::RayTracing) fn take(&mut self, len: u64) -> Option<u64>
+    {
         let (&at, &free) = self.0.iter().find(|e| *e.1 >= len)?;
         self.0.remove(&at);
-        if free > len {
+        if free > len
+        {
             self.0.insert(at + len, free - len);
         }
         Some(at)
     }
 
     #[inline]
-    pub(in crate::Graphics::Lighting::RayTracing) fn give(&mut self, at: u64, len: u64) {
+    pub(in crate::Graphics::Lighting::RayTracing) fn give(&mut self, at: u64, len: u64)
+    {
         let (mut from, mut n) = (at, len);
         if let Some((&before, &l)) = self.0.range(..at).next_back()
             && before + l == at
@@ -251,7 +262,8 @@ impl Runs {
             from = before;
             n += l;
         }
-        if let Some(l) = self.0.remove(&(at + len)) {
+        if let Some(l) = self.0.remove(&(at + len))
+        {
             n += l;
         }
         self.0.insert(from, n);
@@ -259,7 +271,8 @@ impl Runs {
 }
 
 #[allow(dead_code)]
-pub(in crate::Graphics::Lighting::RayTracing) struct Pool {
+pub(in crate::Graphics::Lighting::RayTracing) struct Pool
+{
     pub(in crate::Graphics::Lighting::RayTracing) size: u64,
     pub(in crate::Graphics::Lighting::RayTracing) sparse: Option<Arc<Sparse>>,
     pub(in crate::Graphics::Lighting::RayTracing) free: Runs,
@@ -272,11 +285,13 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Pool {
     pub(in crate::Graphics::Lighting::RayTracing) array_bytes: u64,
 }
 
-impl Pool {
+impl Pool
+{
     pub(in crate::Graphics::Lighting::RayTracing) fn new(
         size: u64,
         sparse: Option<Arc<Sparse>>,
-    ) -> Pool {
+    ) -> Pool
+    {
         Pool {
             size,
             sparse,
@@ -297,14 +312,18 @@ impl Pool {
         len: u64,
         triangles: u64,
         array: bool,
-    ) -> Option<Range> {
+    ) -> Option<Range>
+    {
         let at = self.free.take(len)?;
         self.used += len;
         self.most = self.most.max(self.used);
-        if array {
+        if array
+        {
             self.arrays += 1;
             self.array_bytes += len;
-        } else {
+        }
+        else
+        {
             self.copies += 1;
             self.copy_bytes += len;
             self.triangles += triangles;
@@ -319,13 +338,17 @@ impl Pool {
     }
 
     #[inline]
-    pub(in crate::Graphics::Lighting::RayTracing) fn give(&mut self, r: &Range) {
+    pub(in crate::Graphics::Lighting::RayTracing) fn give(&mut self, r: &Range)
+    {
         self.free.give(r.at, r.len);
         self.used -= r.len;
-        if r.array {
+        if r.array
+        {
             self.arrays -= 1;
             self.array_bytes -= r.len;
-        } else {
+        }
+        else
+        {
             self.copies -= 1;
             self.copy_bytes -= r.len;
             self.triangles -= r.triangles;
@@ -336,7 +359,8 @@ impl Pool {
 pub(in crate::Graphics::Lighting::RayTracing) static POOL: Mutex<Option<Pool>> = Mutex::new(None);
 
 #[inline(always)]
-pub(in crate::Graphics::Lighting::RayTracing) fn ranges() -> std::sync::MutexGuard<'static, Option<Pool>>
+pub(in crate::Graphics::Lighting::RayTracing) fn ranges()
+-> std::sync::MutexGuard<'static, Option<Pool>>
 {
     POOL.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -346,45 +370,61 @@ pub(in crate::Graphics::Lighting::RayTracing) fn allocate(
     len: u64,
     triangles: u64,
     array: bool,
-) -> Option<Arc<Range>> {
+) -> Option<Arc<Range>>
+{
     let len = len.max(16).next_multiple_of(16);
-    let (taken, sparse) = {
+    let (mut taken, sparse) = {
         let mut p = ranges();
         let p = p.as_mut()?;
-        (p.take(len, triangles, array), p.sparse.clone())
+        match p.take(len, triangles, array)
+        {
+            Some(r) => (r, p.sparse.clone()),
+            None =>
+            {
+                POS[if array { X_ARRAYS_REFUSED } else { X_REFUSED }]
+                    .fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+        }
     };
 
-    let r = taken.and_then(|mut r| {
-        if let Some(s) = &sparse {
-            r.span = Some(s.span(r.at, r.len)?);
-        }
-        Some(Arc::new(r))
-    });
-    if r.is_none() {
-        POS[if array { X_ARRAYS_REFUSED } else { X_REFUSED }].fetch_add(1, Ordering::Relaxed);
+    if let Some(s) = &sparse
+    {
+        let Some(span) = s.span(taken.at, taken.len) else
+        {
+            POS[if array { X_ARRAYS_REFUSED } else { X_REFUSED }].fetch_add(1, Ordering::Relaxed);
+            return None;
+        };
+        taken.span = Some(span);
     }
-    r
+    Some(Arc::new(taken))
 }
 
 #[inline(always)]
 pub(in crate::Graphics::Lighting::RayTracing) fn triangles_of(
     d: &D3D12_RAYTRACING_GEOMETRY_DESC,
-) -> u32 {
-    // SAFETY: triangle geometry union member.
+) -> u32
+{
     let t = unsafe { d.Anonymous.Triangles };
-    if t.VertexCount == 0 || t.VertexBuffer.StartAddress == 0 {
+    if t.VertexCount == 0 || t.VertexBuffer.StartAddress == 0
+    {
         0
-    } else if t.IndexFormat == DXGI_FORMAT_UNKNOWN {
+    }
+    else if t.IndexFormat == DXGI_FORMAT_UNKNOWN
+    {
         t.VertexCount / 3
-    } else {
+    }
+    else
+    {
         t.IndexCount / 3
     }
 }
 
-#[inline]
+#[inline(always)]
 pub(in crate::Graphics::Lighting::RayTracing) fn copy_len(
     geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
-) -> (u64, u64) {
+) -> (u64, u64)
+{
     let triangles: u64 = geometries.iter().map(|g| u64::from(triangles_of(g))).sum();
     (
         ((geometries.len() as u64 + 2) << 2) + 36 * triangles,
@@ -407,15 +447,16 @@ pub(in crate::Graphics::Lighting::RayTracing) static POS: [AtomicU64; 10] =
 pub(in crate::Graphics::Lighting::RayTracing) fn make_empty(
     host: &'static crate::Graphics::Host::Host,
     device: &ID3D12Device5,
-) -> Option<ID3D12Resource> {
+) -> Option<ID3D12Resource>
+{
     let inputs = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
         Type: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL,
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         ..Default::default()
     };
     let mut info = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO::default();
-    // SAFETY: plain prebuild query with empty inputs.
     unsafe { device.GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &mut info) };
+
     let structure = buffer(
         info.ResultDataMaxSizeInBytes,
         D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE,
@@ -429,9 +470,9 @@ pub(in crate::Graphics::Lighting::RayTracing) fn make_empty(
     crate::Graphics::Host::name(&structure, || {
         "host ray tracing: the empty top level".into()
     });
+
     let list = host.new_list().ok()?;
     let l4 = list.list.cast::<ID3D12GraphicsCommandList4>().ok()?;
-    // SAFETY: open command list and live buffers.
     unsafe {
         let desc = D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_DESC {
             DestAccelerationStructureData: structure.GetGPUVirtualAddress(),
@@ -452,7 +493,8 @@ pub(in crate::Graphics::Lighting::RayTracing) fn buffer(
     size: u64,
     state: D3D12_RESOURCE_STATES,
     what: &'static str,
-) -> Option<ID3D12Resource> {
+) -> Option<ID3D12Resource>
+{
     let host = host()?;
     let aligned = size.max(256).next_multiple_of(256);
 
@@ -463,10 +505,12 @@ pub(in crate::Graphics::Lighting::RayTracing) fn buffer(
         aligned,
         state,
         D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-    ) {
+    )
+    {
         crate::Graphics::Host::note_buffer(what, &made, size);
         return Some(made);
     }
+
     crate::Graphics::Made::at(what, size);
     let heap = D3D12_HEAP_PROPERTIES {
         Type: D3D12_HEAP_TYPE_DEFAULT,
@@ -487,7 +531,6 @@ pub(in crate::Graphics::Lighting::RayTracing) fn buffer(
         ..Default::default()
     };
     let mut made: Option<ID3D12Resource> = None;
-    // SAFETY: plain committed buffer creation.
     let r = unsafe {
         host.device.CreateCommittedResource(
             &heap,
@@ -498,7 +541,8 @@ pub(in crate::Graphics::Lighting::RayTracing) fn buffer(
             &mut made,
         )
     };
-    match r {
+    match r
+    {
         Ok(()) => made.inspect(|b| {
             crate::Graphics::HostMemory::committed(
                 crate::Graphics::HostMemory::Pool::RayTracing,
@@ -507,7 +551,8 @@ pub(in crate::Graphics::Lighting::RayTracing) fn buffer(
             );
             crate::Graphics::Host::note_buffer(what, b, size);
         }),
-        Err(e) => {
+        Err(e) =>
+        {
             C[C_NO_MEMORY].fetch_add(1, Ordering::Relaxed);
             tracing::warn!(error = %e, size, "host ray tracing: no buffer");
             None

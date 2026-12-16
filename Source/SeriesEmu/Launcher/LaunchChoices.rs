@@ -956,7 +956,8 @@ pub(in crate::Launcher) fn parse_prewarm_line(line: &str, prog: &mut PrewarmProg
     }
 }
 
-pub(in crate::Launcher) fn start_prewarm(_cfg: &LaunchConfig, state: Arc<Mutex<PrewarmState>>, ctx: egui::Context) {
+pub(in crate::Launcher) fn start_prewarm(cfg: &LaunchConfig, state: Arc<Mutex<PrewarmState>>, ctx: egui::Context) {
+    let hw_rt = cfg.ray_tracing && GpuSummary::detect().supports_ray_tracing();
     {
         let mut guard = state.lock().unwrap();
         if matches!(*guard, PrewarmState::Running(_)) {
@@ -982,6 +983,9 @@ pub(in crate::Launcher) fn start_prewarm(_cfg: &LaunchConfig, state: Arc<Mutex<P
         };
         let mut cmd = std::process::Command::new(self_exe);
         cmd.args(["preload", "--used"]);
+        if hw_rt {
+            cmd.arg("--hw-rt");
+        }
         cmd.stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
         {

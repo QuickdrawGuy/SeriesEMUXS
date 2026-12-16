@@ -478,6 +478,7 @@ fn init_workers() -> bool {
     for i in 0..urgent_count {
         let spawned = std::thread::Builder::new()
             .name(format!("SeriesEmu-pipelines-urgent-{i}"))
+            .stack_size(8 << 20)
             .spawn(move || {
                 if urgent_prio != 0 {
                     set_current_thread_priority(urgent_prio);
@@ -514,6 +515,7 @@ fn init_workers() -> bool {
     for i in 0..bg_count {
         let spawned = std::thread::Builder::new()
             .name(format!("SeriesEmu-pipelines-{i}"))
+            .stack_size(8 << 20)
             .spawn(move || {
                 crate::System::Threads::hint_background();
                 let mut current_prio = 0;

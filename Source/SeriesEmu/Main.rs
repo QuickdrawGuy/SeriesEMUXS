@@ -70,6 +70,8 @@ enum Command {
         used: bool,
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        hw_rt: bool,
     },
 }
 
@@ -176,7 +178,8 @@ fn main() -> Result<()> {
             again,
             used,
             all,
-        } => Warmup::run(jobs, again, used, all),
+            hw_rt,
+        } => Warmup::run(jobs, again, used, all, hw_rt),
     };
 
     SeriesEmuCore::System::DebugMode::shutdown();

@@ -199,8 +199,11 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn pretranslate_unique_shader
     let threads = workers.clamp(1, 32).min(count);
     let next = AtomicUsize::new(0);
     std::thread::scope(|s| {
-        for _ in 0..threads {
-            s.spawn(|| {
+        for idx in 0..threads {
+            let _ = std::thread::Builder::new()
+                .name(format!("SeriesEmu-pretranslate-{idx}"))
+                .stack_size(8 << 20)
+                .spawn_scoped(s, || {
                 crate::System::Threads::hint_background();
                 set_current_thread_priority(-1);
                 loop {
@@ -368,6 +371,7 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn maybe_start_tier2_trickle(
     let total = plan.items.len();
     let spawned = std::thread::Builder::new()
         .name("SeriesEmu-pipelines-trickle".into())
+        .stack_size(8 << 20)
         .spawn(move || {
             crate::System::Threads::hint_background();
             set_current_thread_priority(-2);
