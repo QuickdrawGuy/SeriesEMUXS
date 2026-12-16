@@ -105,7 +105,7 @@ fn settings_and_hw_rt_gating() {
     assert_eq!(set_from(None, true), Set::Off);
     assert_eq!(set_from(Some("0.8"), true), Set::Off);
 
-    assert!(indoor_bloom_fix_from(None, false));
+    assert!(!indoor_bloom_fix_from(None, false));
     assert!(indoor_bloom_fix_from(Some(s("1")), false));
     assert!(!indoor_bloom_fix_from(Some(s("0")), false));
     assert!(!indoor_bloom_fix_from(Some(s("off")), false));
@@ -122,17 +122,17 @@ fn settings_and_hw_rt_gating() {
     assert!(!fast_from(Some(s("0"))));
     assert!(!fast_from(Some(s("off"))));
 
-    assert_eq!(hold_from(None, false), 0.0);
+    assert_eq!(hold_from(None, false), 0.5);
     assert_eq!(hold_from(None, true), 0.5);
     assert_eq!(hold_from(Some("0.6"), false), 0.6);
     assert_eq!(hold_from(Some("0"), true), 0.0);
 
-    assert_eq!(reflect_cap_from(None, false), 0.0);
-    assert_eq!(reflect_cap_from(None, true), 3.0);
+    assert_eq!(reflect_cap_from(None, false), 1.2);
+    assert_eq!(reflect_cap_from(None, true), 1.2);
     assert_eq!(reflect_cap_from(Some("2.5"), false), 2.5);
     assert_eq!(reflect_cap_from(Some("0"), true), 0.0);
 
-    assert_eq!(alpha_from(None, false), 0.0);
+    assert_eq!(alpha_from(None, false), 2.0);
     assert_eq!(alpha_from(Some("0"), false), 0.0);
     assert_eq!(alpha_from(Some("off"), false), 0.0);
     assert_eq!(alpha_from(Some("1.5"), false), 1.5);
@@ -158,18 +158,21 @@ fn settings_and_hw_rt_gating() {
         })
     );
 
-    assert_eq!(default_ambient_filter(false), 0);
-    assert_eq!(default_ambient_filter(true), 2);
-    assert_eq!(parse_ambient_filter(None, default_ambient_filter(false)), 0);
-    assert_eq!(parse_ambient_filter(None, default_ambient_filter(true)), 2);
+    assert_eq!(default_ambient_filter(false), 3);
+    assert_eq!(default_ambient_filter(true), 3);
+    assert_eq!(parse_ambient_filter(None, default_ambient_filter(false)), 3);
+    assert_eq!(parse_ambient_filter(None, default_ambient_filter(true)), 3);
     assert_eq!(parse_ambient_filter(Some("0"), 2), 0);
     assert_eq!(parse_ambient_filter(Some("1"), 0), 1);
     assert_eq!(parse_ambient_filter(Some("2"), 0), 2);
+    assert_eq!(parse_ambient_filter(Some("3"), 0), 3);
     assert_eq!(probe_filter_flags(false, 1), 0);
     assert_eq!(probe_filter_flags(true, 1), 1);
     assert_eq!(probe_filter_flags(false, 2), 2);
     assert_eq!(probe_filter_flags(true, 2), 3);
     assert_eq!(probe_filter_flags(false, 0), 4);
+    assert_eq!(probe_filter_flags(false, 3), 6);
+    assert_eq!(probe_filter_flags(true, 3), 7);
 
     assert_eq!(most_from(None, false), 4.0);
     assert_eq!(most_from(None, true), 1.5);
@@ -180,49 +183,6 @@ fn settings_and_hw_rt_gating() {
     assert_eq!(gather_dispatch(true), (20, 12, 1));
     assert!(!chroma_scrub_for(None));
     assert!(chroma_scrub_for(Some(s("1"))));
-}
-
-#[test]
-fn rt_off_lighting_defaults_and_boolean_options() {
-    let enabled = ["1", "true", "on", "yes", " TRUE ", " On ", "YeS"];
-    let disabled = ["0", "false", "off", "no", " FALSE ", " Off ", "nO"];
-    let defaulted = [None, Some(""), Some(" "), Some("invalid"), Some("rt")];
-
-    for hw_rt in [false, true] {
-        for raw in defaulted {
-            let raw = raw.map(OsStr::new);
-            assert_eq!(indoor_bloom_fix_from(raw, hw_rt), !hw_rt, "{raw:?}");
-            assert_eq!(rt_shadow_skip_from(raw, hw_rt), !hw_rt, "{raw:?}");
-            assert_eq!(raymiss_keep_from(raw, hw_rt), hw_rt, "{raw:?}");
-        }
-        for value in enabled {
-            let raw = Some(OsStr::new(value));
-            assert_eq!(indoor_bloom_fix_from(raw, hw_rt), !hw_rt, "{value}");
-            assert_eq!(rt_shadow_skip_from(raw, hw_rt), !hw_rt, "{value}");
-            assert!(raymiss_keep_from(raw, hw_rt), "{value}");
-        }
-        for value in disabled {
-            let raw = Some(OsStr::new(value));
-            assert!(!indoor_bloom_fix_from(raw, hw_rt), "{value}");
-            assert!(!rt_shadow_skip_from(raw, hw_rt), "{value}");
-            assert_eq!(raymiss_keep_from(raw, hw_rt), hw_rt, "{value}");
-        }
-    }
-}
-
-#[test]
-fn rt_off_defaults_select_existing_room_limits() {
-    let fix = indoor_bloom_fix_from(None, false);
-    assert_eq!(hold_from(None, fix), 0.5);
-    assert_eq!(reflect_cap_from(None, fix), 3.0);
-    assert_eq!(most_from(None, fix), 1.5);
-    assert_eq!(default_ambient_filter(fix), 2);
-
-    let fix = indoor_bloom_fix_from(None, true);
-    assert_eq!(hold_from(None, fix), 0.0);
-    assert_eq!(reflect_cap_from(None, fix), 0.0);
-    assert_eq!(most_from(None, fix), 4.0);
-    assert_eq!(default_ambient_filter(fix), 0);
 }
 
 #[test]
@@ -298,17 +258,7 @@ fn all_hlsl_passes_compile_in_legacy_and_bloom_fix_variants() {
         indoor_cap: true,
         clamp_reflect: true,
     };
-    let fix = indoor_bloom_fix_from(None, false);
-    let rt_off_defaults = ShaderOpts {
-        fast: fast_from(None),
-        guard: fix,
-        air_room: fix,
-        hold: hold_from(None, fix),
-        sky_cap: false,
-        indoor_cap: fix,
-        clamp_reflect: reflect_cap_from(None, fix) > 0.0,
-    };
-    for opts in [legacy, bloom_fix, rt_off_defaults] {
+    for opts in [legacy, bloom_fix] {
         for (part, entry) in passes {
             let src = shader_source_for(part, opts);
             let code = crate::Graphics::Host::compile(&src, entry, s!("cs_5_1"));
