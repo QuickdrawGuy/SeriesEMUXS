@@ -2,8 +2,8 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf, process::Command};
 
 const RELEASE_URL: &str =
-    "https://github.com/ultimateskidder69420/SeriesEmu/releases/download/v1.6/release.zip";
-const RELEASE_SHA256: &str = "4415f8a586b494483ddf25bb06555f8d8b959c53cff265f1b59dc53c45ae0fe1";
+    "https://github.com/ultimateskidder69420/SeriesEmu/releases/download/v1.7.2/release.zip";
+const RELEASE_SHA256: &str = "35becb5623606b553af6fc113e0d8e599950130286d07854e09a3550b23ffd4d";
 
 fn main() {
     let root = dunce::canonicalize(
@@ -54,7 +54,7 @@ fn main() {
         }
         flags.push_str(&arg);
     }
-    println!("cargo:warning=Building SeriesEmu with the RT-off lighting correction and original launcher");
+    println!("cargo:warning=Building unmodified SeriesEmu v1.7.2 with its original launcher");
     let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(root.join("Source"))
         .args([
@@ -88,7 +88,7 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         path
     } else {
-        let path = target.join("SeriesEmu-v1.6-release.zip");
+        let path = target.join("SeriesEmu-v1.7.2-release.zip");
         if !path.is_file() {
             let temp = path.with_extension("zip.download");
             let mut response = ureq::get(RELEASE_URL)
