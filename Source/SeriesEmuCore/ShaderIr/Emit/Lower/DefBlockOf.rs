@@ -61,7 +61,7 @@ impl<'a> Lower<'a> {
                 ..
             } if (rsrc2 & (1 << 25)) != 0 || (db_shader_control & (1 << 16)) != 0
         );
-        s.ordered_views = pops;
+        s.ordered_views = pops || crate::ShaderIr::Emit::ByHash::current_lowering().ordered_views;
 
         let rq_ref = rq;
         let insts = || {
@@ -96,7 +96,9 @@ impl<'a> Lower<'a> {
         let mut gone_slot: Option<u32> = None;
         if let StageIo::Cs(cs) = x.native.io {
             s.threads = Some(cs.threads);
-            s.lds_dwords = cs.lds_bytes() / 4;
+            let by_hash_own = crate::ShaderIr::Emit::ByHash::current_lowering().own_barriers;
+            s.lds_dwords = by_hash_own.unwrap_or_else(|| crate::ShaderIr::Emit::ByHash::lds_bytes(&x.native.code, &cs) / 4);
+            let use_own_barriers = OWN_BARRIERS.get() || by_hash_own.is_some();
             let has_barrier = p
                 .blocks
                 .iter()
@@ -136,8 +138,9 @@ impl<'a> Lower<'a> {
                             && !(i.name().starts_with("ds_swizzle") || i.name().contains("permute"))
                     };
 
-                    alike = None;
-                    let _ = &x.res.waterfall.reads;
+                    alike = (crate::ShaderIr::Emit::ByHash::current_lowering().alike && group <= 64)
+                        .then(|| crate::ShaderIr::Emit::Alike::find(p, x.st, &x.res.waterfall.reads))
+                        .flatten();
                     let every = match &alike {
                         Some(a) => Some(a.all.clone()),
                         None => all_lane_blocks(x.st),
@@ -174,7 +177,7 @@ impl<'a> Lower<'a> {
                             }
                         }
 
-                        let own_barriers = OWN_BARRIERS.get()
+                        let own_barriers = use_own_barriers
                             && LOCAL_WAVES.get()
                             && has_barrier
                             && (!lds_ok || (split_outside_once && lds_meet.is_none()));
@@ -219,7 +222,7 @@ impl<'a> Lower<'a> {
                 }
             }
             split_wave = wave == 32 && x.native.wave64;
-            let needs_halves_counter = !OWN_BARRIERS.get()
+            let needs_halves_counter = !use_own_barriers
                 || (group > 32
                     && (!LOCAL_WAVES.get() || (cs.threads[0] % 32 != 0 && group % 32 != 0)));
             if split_wave && needs_halves_counter && s.lds_dwords < MAX_LDS_DWORDS {
@@ -387,8 +390,7 @@ impl<'a> Lower<'a> {
             shifts: FxMap::default(),
             constants: FxMap::default(),
             edges: FxMap::default(),
-            exported_lanes: FxMap::default(),
-            exported_blocks: FxSet::default(),
+            exported: vec![false; p.blocks.len()],
             rpo: vec![usize::MAX; p.blocks.len()],
             tail: vec![None; p.blocks.len()],
             writes_uavs,

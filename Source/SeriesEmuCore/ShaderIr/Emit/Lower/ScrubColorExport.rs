@@ -275,9 +275,6 @@ pub(in crate::ShaderIr::Emit::Lower) fn scrub_color_export(&mut self, f: V) -> V
             );
         }
         self.end_guarded(at, &[]);
-        if self.s.pixel && e.done {
-            self.exported_blocks.insert(self.cur);
-        }
         Ok(())
     }
 
@@ -510,10 +507,8 @@ pub(in crate::ShaderIr::Emit::Lower) fn scrub_color_export(&mut self, f: V) -> V
                 }
             }
             LaneExit::End => {
-                if self.s.pixel && !self.exported_blocks.contains(&self.cur) {
-                    let valid = self.pixel_exported_at(self.cur);
-                    let zero = self.s.m.bool(false);
-                    let t = self.s.m.cmp(self.cur, Pred::EQ, valid, zero);
+                if self.s.pixel && !self.exported[b] && !self.has_done_export(b) {
+                    let t = self.s.m.bool(true);
                     self.s
                         .op(self.cur, "discard", Attr::NoUnwind, self.s.t.void, 82, &[t]);
                 }
