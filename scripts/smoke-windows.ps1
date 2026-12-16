@@ -20,7 +20,7 @@ try {
     $text = Get-Content $stdout -Raw
     if ($text -notmatch 'SeriesEmu 1\.0\.0') { throw "Unexpected original version output: $text" }
     foreach ($file in @(
-        'SeriesEmu.exe', 'D3D12/D3D12Core.dll', 'config/SeriesEmu.toml',
+        'SeriesEmu.exe', 'D3D12/D3D12Core.dll', 'D3D12/d3d12SDKLayers.dll', 'config/SeriesEmu.toml',
         'nvidia-sdk/Streamline/bin/x64/nvngx_dlss.dll',
         'nvidia-sdk/Streamline/bin/x64/nvngx_dlssg.dll',
         'amd-sdk/FidelityFX/bin/amd_fidelityfx_loader_dx12.dll',
