@@ -62,14 +62,9 @@ pub(crate) fn parse_fast_clear(raw: Option<&str>, _indoor_bloom_fix: bool) -> Fa
 pub(crate) fn parse_fast_clear_for_layer(
     raw: Option<&str>,
     indoor_bloom_fix: bool,
-    layer: u32,
+    _layer: u32,
 ) -> FastClearMode {
     match raw.map(str::trim).filter(|s| !s.is_empty()) {
-        // An omitted opaque ray-miss pass must not leave a previous frame's
-        // radiance in its output. Alpha and water keep their original passes.
-        None if indoor_bloom_fix && layer == crate::Graphics::Ambient::MISS_OPAQUE => {
-            FastClearMode::Zero
-        }
         None => FastClearMode::Off,
         Some(_) => parse_fast_clear(raw, indoor_bloom_fix),
     }
@@ -79,16 +74,6 @@ pub(crate) fn parse_fast_clear_for_layer(
 pub(in crate::Graphics::Pipelines::ReflectFast) struct ClearConfig {
     pub(in crate::Graphics::Pipelines::ReflectFast) opaque: FastClearMode,
     pub(in crate::Graphics::Pipelines::ReflectFast) alpha: FastClearMode,
-}
-
-impl ClearConfig {
-    pub(in crate::Graphics::Pipelines::ReflectFast) fn for_layer(self, layer: u32) -> FastClearMode {
-        match layer {
-            crate::Graphics::Ambient::MISS_OPAQUE => self.opaque,
-            crate::Graphics::Ambient::MISS_ALPHA => self.alpha,
-            _ => FastClearMode::Off,
-        }
-    }
 }
 
 pub(in crate::Graphics::Pipelines::ReflectFast) fn clear_config() -> ClearConfig {
@@ -126,7 +111,12 @@ pub(crate) fn fast_clear_mode() -> FastClearMode {
 }
 
 pub(crate) fn fast_clear_mode_for(layer: u32) -> FastClearMode {
-    clear_config().for_layer(layer)
+    let cfg = clear_config();
+    if layer == crate::Graphics::Ambient::MISS_ALPHA {
+        cfg.alpha
+    } else {
+        cfg.opaque
+    }
 }
 
 pub(crate) fn parse_water_clamp(raw: Option<&str>) -> Option<f32> {
@@ -407,16 +397,4 @@ pub(in crate::Graphics::Pipelines::ReflectFast) fn uav_desc_2d(format: DXGI_FORM
             },
         },
     }
-}
-
-pub(crate) fn supports_reflection_uav(desc: &D3D12_RESOURCE_DESC, mip_slice: u32) -> bool {
-    desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
-        && desc.Format.0 == 26 // R11G11B10_FLOAT, the ray-miss radiance output.
-        && desc.DepthOrArraySize == 1
-        && desc.SampleDesc.Count == 1
-        && desc.Flags.contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
-        && desc.Width > 0
-        && desc.Width <= u64::from(u32::MAX)
-        && desc.Height > 0
-        && mip_slice < u32::from(desc.MipLevels)
 }
