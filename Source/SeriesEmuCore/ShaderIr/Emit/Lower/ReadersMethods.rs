@@ -24,6 +24,8 @@ pub(in crate::ShaderIr::Emit::Lower) enum Val {
 
 
 pub(crate) struct Lowered {
+    #[cfg(test)]
+    pub exit_discard_values: Vec<Vec<i64>>,
     pub dxil: Vec<u8>,
 
     pub cmp_samplers: u64,
