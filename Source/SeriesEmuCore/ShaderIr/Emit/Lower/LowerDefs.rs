@@ -60,7 +60,8 @@ pub(in crate::ShaderIr::Emit::Lower) struct Lower<'a> {
 
     pub(in crate::ShaderIr::Emit::Lower) edges: FxMap<(usize, usize), usize>,
 
-    pub(in crate::ShaderIr::Emit::Lower) exported: Vec<bool>,
+    pub(in crate::ShaderIr::Emit::Lower) exported_lanes: FxMap<usize, V>,
+    pub(in crate::ShaderIr::Emit::Lower) exported_blocks: FxSet<usize>,
 
     pub(in crate::ShaderIr::Emit::Lower) rpo: Vec<usize>,
 

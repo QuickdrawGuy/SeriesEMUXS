@@ -69,13 +69,6 @@ pub(in crate::ShaderIr::Emit::Lower) fn run(mut self) -> Result<Lowered, Stop> {
             self.cur = self.block[b].expect("reachable");
             self.cur_ir = b;
             self.in_inst_block = Some(b);
-            let preds: Vec<usize> = p.blocks[b]
-                .preds
-                .iter()
-                .copied()
-                .filter(|&q| self.block[q].is_some())
-                .collect();
-            self.exported[b] = !preds.is_empty() && preds.iter().all(|&q| self.exported_out(q));
             if self.rq.by_header.contains_key(&b) {
                 self.emit_ray_query(b)?;
                 continue;
@@ -158,6 +151,7 @@ pub(in crate::ShaderIr::Emit::Lower) fn run(mut self) -> Result<Lowered, Stop> {
         self.in_inst_block = None;
         self.cur_guard_bool = None;
         self.fill_phis()?;
+        self.fill_exported_lanes();
         self.settle_left()?;
 
         if !(self.pending_masks.is_empty()
@@ -184,11 +178,15 @@ pub(in crate::ShaderIr::Emit::Lower) fn run(mut self) -> Result<Lowered, Stop> {
         let rovs = self.s.flags & Flags::ROVS != 0;
         #[cfg(test)]
         let lds_dwords = self.s.lds_dwords;
+        #[cfg(test)]
+        let exit_discard_values = self.s.m.test_discard_values();
         let dxil = {
             let _zone = crate::Profiling::zone!("shader: write DXIL");
             self.s.finish()
         };
         Ok(Lowered {
+            #[cfg(test)]
+            exit_discard_values,
             wave_size,
             meets: self.meets,
             #[cfg(test)]
@@ -217,13 +215,42 @@ pub(in crate::ShaderIr::Emit::Lower) fn run(mut self) -> Result<Lowered, Stop> {
         })
     }
 
-    pub(in crate::ShaderIr::Emit::Lower) fn exported_out(&self, b: usize) -> bool {
-        self.exported[b] || self.has_done_export(b)
+    // Export validity follows the invocation's actual DXIL path, including
+    // split edges and blocks introduced by lowering. A shared end must not
+    // discard the exporting arm merely because another arm writes nothing.
+    pub(in crate::ShaderIr::Emit::Lower) fn pixel_exported_at(&mut self, block: usize) -> V {
+        if self.exported_blocks.contains(&block) {
+            return self.s.m.bool(true);
+        }
+        if block == self.s.entry {
+            return self.s.m.bool(false);
+        }
+        if let Some(&v) = self.exported_lanes.get(&block) {
+            return v;
+        }
+        let v = self.s.m.phi(block, self.s.t.i1);
+        self.exported_lanes.insert(block, v);
+        v
     }
 
-    pub(in crate::ShaderIr::Emit::Lower) fn has_done_export(&self, b: usize) -> bool {
-        (0..self.x.p.blocks[b].insts.len())
-            .any(|i| self.exports.get(&(b, i)).is_some_and(|e| e.done))
+    fn fill_exported_lanes(&mut self) {
+        if self.exported_lanes.is_empty() { return; }
+        let preds = self.s.m.predecessors();
+        let mut todo: Vec<usize> = self.exported_lanes.keys().copied().collect();
+        let mut filled = FxSet::default();
+        while let Some(block) = todo.pop() {
+            if !filled.insert(block) { continue; }
+            let phi = self.exported_lanes[&block];
+            let mut incoming = Vec::new();
+            for &pred in &preds[block] {
+                let value = self.pixel_exported_at(pred);
+                if self.exported_lanes.contains_key(&pred) && !filled.contains(&pred) {
+                    todo.push(pred);
+                }
+                incoming.push((value, pred));
+            }
+            self.s.m.set_phi(phi, incoming);
+        }
     }
 
     pub(in crate::ShaderIr::Emit::Lower) fn inputs(&mut self) -> Result<(), Stop> {

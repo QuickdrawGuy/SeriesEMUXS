@@ -1,4 +1,4 @@
-"""Check upstream preservation except exact reviewed lighting/diagnostics patches."""
+"""Check upstream preservation except exact reviewed lighting, shader-export and diagnostics patches."""
 from pathlib import Path
 import hashlib
 import subprocess
@@ -7,7 +7,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = "ede6f8e205eb64d72c0514bd93311b913de28e45"
 
-# Only the reviewed RT-off lighting, reflection-output, diagnostics and tests
+# Only the reviewed RT-off lighting, reflection-output, shader-export, diagnostics and tests
 # differ from v1.6. Pin their complete LF-normalized contents; every other
 # upstream file must still match the original source snapshot.
 REVIEWED_PATCHES = {
@@ -22,10 +22,18 @@ REVIEWED_PATCHES = {
     "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/Tests.rs": "f1a98d10ab356634d55a0b896e74198dd45b2edac392df594f2489b3aac28135",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/RtShadowHashesTable.rs": "46b643bcb2999ecf42fed98c322632d81dbf8bdb5eb91d7d341394b3f3223cc9",
     "Source/SeriesEmuCore/Graphics/Lighting/Ambient/Tests.rs": "acc92fc970b7aa492d4baa5fc312558619de55a37d53fe5e90ab3dc1bda7bcd4",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/TyOps.rs": "ec7b726f3707728642ae8e92832cfe43d06994932c25824e2927f021020da8c3",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/LowerDefs.rs": "1b12af7eddb944ad39c634ad0acf34120f420f8a5295faa2ce6481ddbbca0036",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/DefBlockOf.rs": "bb7b44ab53d259f1b124428b0c08f0f2f0698fa9d800cfe87113b18482dcc43a",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/ReadersMethods.rs": "e8f946fe44080c90b7957be2b87199c64e9b5f93bed9da3fd2486baa4eb6f8b6",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RunOps.rs": "ae4a95d8c05ef6279bcca10f727d412140ea84220fb6cc6b71b73800ea1684e5",
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/ScrubColorExport.rs": "2fe00da5b96bc04ffcf295b2dec8b18abe8916b232ddae22a0b8caf780e0bcd4",
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests.rs": "f5aae447f419b620cad90160b8a1e0c7d1d198b656a7e6f6dcd74f5c945a0fa5",
 }
 
 REVIEWED_ADDITIONS = {
     "Source/SeriesEmuCore/System/Logging/SessionLog.rs": "a01a22758dc1739a62adecce1bfa6cfc130dfdd667a8212de05b06399bccf447",
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/PixelExportJoin.rs": "fd2f2deb00dd0940d82f6d1a0ba8e67fa2d247c7d5988f057de249905af4ea17",
 }
 
 def git(*args):
