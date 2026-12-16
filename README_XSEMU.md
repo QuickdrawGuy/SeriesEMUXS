@@ -14,7 +14,7 @@ Keep `victory.exe` in the runner's writable installation folder. Moving it alone
 
 ## Original behavior
 
-The launcher UI, saved settings, hardware presets, dependencies and lockfile are unchanged. Changes under `Source/` are restricted to the reviewed RT-off lighting policies, opaque reflection-output initialization and validation, command handling, session diagnostics, and their tests. The preservation checker pins all modified and added source files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
+The launcher UI, saved settings, hardware presets, dependencies and lockfile are unchanged. Changes under `Source/` are restricted to the reviewed RT-off lighting policies, opaque reflection-output initialization and validation, command handling, pixel-export validity, session diagnostics, and their tests. The preservation checker pins all modified and added source files by SHA-256 and checks every other original file against v1.6. The engine is compiled separately with the original `build.ps1` settings: Rust 1.98.1, AVX2/x86-64-v3, fat LTO, one codegen unit and line-table debug info.
 
 ## Automatic diagnostics
 
@@ -23,6 +23,12 @@ Each game process saves a log in `%LOCALAPPDATA%\SeriesEmu\diagnostics`, named `
 The log records the selected console/profile and memory budget requests, existing reflection fallback warnings, aggregated resource reports, actual frame-generation status, present-interval percentiles, and Windows' local/shared video-memory usage and budgets. Ordinary per-draw debug/trace messages are filtered out. These reports help distinguish missing resources, memory pressure, and slow passes; they do not establish which draw caused a visual defect by themselves.
 
 For an opt-in GPU timing capture, create an empty `%LOCALAPPDATA%\SeriesEmu\config\seriesemuxs-gpu-times.enable` file, then restart the game. This enables the engine's existing GPU timestamp collector and records its pass timings in the same session log. Capture approximately 30–60 seconds in the affected scene, then stop the game, remove the marker, and send the newest log. Timestamp collection adds measurement overhead; use a normal run to assess final performance. The marker is read once per game process. Shader caches and launcher quality selections are unaffected.
+
+## Conditional pixel exports
+
+The shader translator now preserves export validity along the path each pixel invocation took. Previously, if one branch completed a colour export and another wrote nothing, joining at a common return could unconditionally discard both branches. Valid colour is now retained while non-exporting paths still discard. Coverage follows the emitted control-flow graph, including loop back-edges and blocks introduced during lowering. Existing explicit discard conditions, quad masks, early-depth/stencil rules, and RT settings are preserved.
+
+Regression tests exercise mixed exporting/non-exporting branches, empty shared returns, and an export carried through a loop. Windows CI requires the SDK DXIL validator to accept these emitted shaders before running XSEmu's exact build command. This fixes a reproduced translator defect; the reported boat and eye artifacts still need verification in game. The normal shader source fingerprint selects new translations automatically; shader-cache deletion is unnecessary.
 
 ## RT-off lighting correction
 
