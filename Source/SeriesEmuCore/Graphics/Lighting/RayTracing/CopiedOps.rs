@@ -8,7 +8,7 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Job {
 
     pub(in crate::Graphics::Lighting::RayTracing) geometries: Vec<D3D12_RAYTRACING_GEOMETRY_DESC>,
 
-    pub(in crate::Graphics::Lighting::RayTracing) decodes: Vec<(usize, (u64, u64), u32, bool)>,
+    pub(in crate::Graphics::Lighting::RayTracing) decodes: Vec<(usize, (u64, u64), u32, bool, u32)>,
 
     pub(in crate::Graphics::Lighting::RayTracing) positions: Vec<(usize, (u64, u64), u32, u32)>,
 
@@ -236,7 +236,13 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
             gone(m, dest);
             return;
         };
-        let (from_gpu, top, holds) = (from.gpu, from.top, from.holds.clone());
+        let (from_gpu, top, holds, build_flags, geom_sig) = (
+            from.gpu,
+            from.top,
+            from.holds.clone(),
+            from.build_flags,
+            from.geom_sig,
+        );
 
         let (updatable, compactable, compacted, updated) = match compact {
             Some(_) => (from.updatable, false, None, None),
@@ -322,6 +328,8 @@ pub(crate) fn copied(list: usize, dest: u64, source: u64, mode: u32) {
                 span,
                 top,
                 updatable,
+                build_flags,
+                geom_sig,
                 holds,
                 range,
                 ranges,
@@ -389,9 +397,9 @@ pub(in crate::Graphics::Lighting::RayTracing) fn job(dest: u64, inputs: u64) -> 
     for i in 0..u64::from(count.min(MOST_GEOMETRIES)) {
         match geometry(at + i * 56, &mut copies) {
             Ok((g, decode, positions, transform, seen)) => {
-                if let Some((source, triangles, swap)) = decode {
+                if let Some((source, triangles, swap, ib_bytes)) = decode {
                     job.decodes
-                        .push((job.geometries.len(), source, triangles, swap));
+                        .push((job.geometries.len(), source, triangles, swap, ib_bytes));
                 }
                 if let Some((source, stride)) = positions {
                     // SAFETY: triangle descriptions (`geometry` makes only those).

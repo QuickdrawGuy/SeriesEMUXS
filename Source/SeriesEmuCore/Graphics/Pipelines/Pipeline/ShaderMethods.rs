@@ -217,12 +217,21 @@ impl Shader {
                     samplers = t.host.samplers.len(),
                     "shader: translated"
                 ),
-                Err(e) => tracing::warn!(
-                    stage = self.stage,
-                    hash = %self.hash,
-                    error = %e,
-                    "shader: does not translate, its pipelines' draws are dropped"
-                ),
+                Err(e) => {
+                    tracing::warn!(
+                        stage = self.stage,
+                        hash = %self.hash,
+                        error = %e,
+                        "shader: does not translate, its pipelines' draws are dropped"
+                    );
+                    if crate::System::DebugMode::is_enabled() {
+                        crate::System::DebugMode::log_shader_failure(
+                            self.stage,
+                            &self.hash,
+                            &e.to_string(),
+                        );
+                    }
+                }
             }
             if let Some(e) = crate::ShaderIr::Emit::live_quads_fell_back() {
                 tracing::debug!(

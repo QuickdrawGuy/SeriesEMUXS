@@ -2,9 +2,9 @@
 
 use std::ffi::c_void;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use crate::Graphics::ComObjects::{self, E_NOTIMPL, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
+use crate::Graphics::ComObjects::{self, FENCE, HRESULT, Iid, Object, S_OK, Table, This, guid};
 use crate::Graphics::Resource::PAGEABLE_IIDS;
 
 pub(crate) const FENCE_IIDS: [Iid; 4] = [
@@ -25,6 +25,8 @@ struct Fence {
 
     value: AtomicU64,
     flags: u32,
+    blocking_waiters: AtomicU32,
+    has_waiters: AtomicBool,
 
     waiters: Mutex<Vec<(u64, usize)>>,
 }
@@ -46,6 +48,8 @@ pub(crate) extern "system" fn create(
         object: Object::new(&FUNCTIONS),
         value: AtomicU64::new(initial),
         flags,
+        blocking_waiters: AtomicU32::new(0),
+        has_waiters: AtomicBool::new(false),
         waiters: Mutex::new(Vec::new()),
     });
     ComObjects::hand_out(FENCE, fence, iid, &FENCE_IIDS, out)
@@ -79,42 +83,85 @@ pub(crate) fn value(this: This) -> u64 {
 extern "system" fn set_event_on_completion(this: This, value: u64, event: *mut c_void) -> HRESULT {
     let _zone = crate::Profiling::zone!("fence: SetEventOnCompletion");
     let fence = fence(this);
-    let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
     if fence.value.load(Ordering::Acquire) >= value {
         if !event.is_null() {
             set_event(event as usize);
         }
         return S_OK;
     }
+    let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
+    waiters.push((value, event as usize));
+    fence.has_waiters.store(true, Ordering::SeqCst);
+    if fence.value.load(Ordering::SeqCst) >= value {
+        waiters.pop();
+        if waiters.is_empty() {
+            fence.has_waiters.store(false, Ordering::Release);
+        }
+        drop(waiters);
+        if !event.is_null() {
+            set_event(event as usize);
+        }
+        return S_OK;
+    }
     if event.is_null() {
+        waiters.pop();
+        if waiters.is_empty() {
+            fence.has_waiters.store(false, Ordering::Release);
+        }
+        drop(waiters);
         if crate::Graphics::Host::late() {
-            drop(waiters);
             crate::Graphics::Host::settle_for_fence();
             if fence.value.load(Ordering::Acquire) >= value {
                 return S_OK;
             }
-            tracing::warn!(
-                value,
-                "fence: a blocking wait (no event) is not implemented; refused"
-            );
-            return E_NOTIMPL;
         }
-
-        tracing::warn!(
-            value,
-            "fence: a blocking wait (no event) is not implemented; refused"
-        );
-        return E_NOTIMPL;
+        // Low-overhead WaitOnAddress blocking wait on the fence value itself,
+        // waking periodically to settle late submissions so it cannot deadlock.
+        fence.blocking_waiters.fetch_add(1, Ordering::SeqCst);
+        loop {
+            let current = fence.value.load(Ordering::Acquire);
+            if current >= value {
+                break;
+            }
+            if crate::Graphics::Host::late() {
+                crate::Graphics::Host::settle_for_fence();
+                if fence.value.load(Ordering::Acquire) >= value {
+                    break;
+                }
+            }
+            let mut observed = current;
+            // SAFETY: `&fence.value` and `&observed` are valid 8-byte aligned u64 locations.
+            unsafe {
+                windows_sys::Win32::System::Threading::WaitOnAddress(
+                    (&raw const fence.value).cast(),
+                    (&raw mut observed).cast(),
+                    std::mem::size_of::<u64>(),
+                    200,
+                );
+            }
+        }
+        fence.blocking_waiters.fetch_sub(1, Ordering::Release);
+        return S_OK;
     }
-    waiters.push((value, event as usize));
     S_OK
 }
 
 pub(crate) fn set(this: This, value: u64) {
     let fence = fence(this);
-    let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
-    fence.value.store(value, Ordering::Release);
+    fence.value.store(value, Ordering::SeqCst);
     crate::Graphics::FrameWaits::reached(this as usize, value);
+    if fence.blocking_waiters.load(Ordering::SeqCst) > 0 {
+        // SAFETY: `&fence.value` is a live address waited on by `WaitOnAddress`.
+        unsafe {
+            windows_sys::Win32::System::Threading::WakeByAddressAll(
+                (&raw const fence.value).cast(),
+            );
+        }
+    }
+    if !fence.has_waiters.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut waiters = fence.waiters.lock().unwrap_or_else(|e| e.into_inner());
     waiters.retain(|&(wanted, event)| {
         let reached = wanted <= value;
         if reached {
@@ -122,6 +169,9 @@ pub(crate) fn set(this: This, value: u64) {
         }
         !reached
     });
+    if waiters.is_empty() {
+        fence.has_waiters.store(false, Ordering::Release);
+    }
 }
 pub(crate) extern "system" fn signal(this: This, value: u64) -> HRESULT {
     set(this, value);

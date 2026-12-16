@@ -405,6 +405,7 @@ pub(in crate::Graphics::Commands::Queue) fn submit_cut(this: This, lists: &[This
         .iter()
         .position(|&l| crate::Graphics::List::cut_list(l))
     {
+        crate::System::DebugMode::record_cut_list();
         (cut_at, 1)
     } else if !late {
         (lists.len(), 3)

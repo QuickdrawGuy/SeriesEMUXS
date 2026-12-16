@@ -67,11 +67,16 @@ impl Read {
                         | LAYOUT_COMPUTE_UNORDERED_ACCESS
                 )
             };
-            let [from, to] = r.layout;
-            if unordered(to) && !unordered(from) && from != LAYOUT_UNDEFINED {
-                self.twins.push((true, at, twin, r.sub));
-            } else if unordered(from) && !unordered(to) && to != LAYOUT_UNDEFINED {
-                self.twins.push((false, at, twin, r.sub));
+            let discard = (r.flags
+                & windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_BARRIER_FLAG_DISCARD.0 as u32)
+                != 0;
+            if !discard {
+                let [from, to] = r.layout;
+                if unordered(to) && !unordered(from) && from != LAYOUT_UNDEFINED {
+                    self.twins.push((true, at, twin, r.sub));
+                } else if unordered(from) && !unordered(to) && to != LAYOUT_UNDEFINED {
+                    self.twins.push((false, at, twin, r.sub));
+                }
             }
         }
         self.textures.push(Texture {
@@ -182,6 +187,23 @@ pub(in crate::Graphics::Commands::Barriers) fn record(list7: &ID3D12GraphicsComm
         };
         count += 1;
     }
+    if crate::System::DebugMode::is_enabled() {
+        if !globals.is_empty() {
+            crate::System::DebugMode::record_global_barrier();
+        }
+        if !textures.is_empty() {
+            crate::System::DebugMode::record_tex_barrier(textures.len() as u64);
+            for t in textures {
+                if t.flags
+                    & windows::Win32::Graphics::Direct3D12::D3D12_TEXTURE_BARRIER_FLAG_DISCARD.0
+                        as u32
+                    != 0
+                {
+                    crate::System::DebugMode::record_discard_barrier();
+                }
+            }
+        }
+    }
     // SAFETY: an open list; `Global` has `D3D12_GLOBAL_BARRIER`'s layout
 
     unsafe { list7.Barrier(&groups[..count]) };
@@ -195,6 +217,46 @@ pub(crate) fn title_groups(list: &HostList, count: u32, groups: *const u8) -> bo
         super::read(count, groups, read);
         read.widen();
         read.host_access();
+        /*Promote SyncBefore/SyncAfter=SYNC_NONE so resources accessed earlier or later in the same ExecuteCommandLists scope remain synchronized (fixes D3D12 ERROR ID=1417).*/
+        let access_for_layout = |layout: u32| -> u32 {
+            match layout {
+                LAYOUT_RENDER_TARGET => 0x8,
+                LAYOUT_UNORDERED_ACCESS
+                | LAYOUT_DIRECT_UNORDERED_ACCESS
+                | LAYOUT_COMPUTE_UNORDERED_ACCESS => ACCESS_UNORDERED_ACCESS,
+                LAYOUT_DEPTH_STENCIL_WRITE => ACCESS_DEPTH_STENCIL_WRITE,
+                LAYOUT_DEPTH_STENCIL_READ => 0x40,
+                LAYOUT_SHADER_RESOURCE
+                | LAYOUT_DIRECT_SHADER_RESOURCE
+                | LAYOUT_COMPUTE_SHADER_RESOURCE => ACCESS_SHADER_RESOURCE,
+                LAYOUT_COPY_SOURCE | 22 | LAYOUT_COMPUTE_COPY_SOURCE => ACCESS_COPY_SOURCE,
+                LAYOUT_COPY_DEST | 23 | LAYOUT_COMPUTE_COPY_DEST => ACCESS_COPY_DEST,
+                LAYOUT_RESOLVE_DEST => 0x1000,
+                LAYOUT_RESOLVE_SOURCE => 0x2000,
+                LAYOUT_SHADING_RATE_SOURCE => 0x10000,
+                _ => ACCESS_COMMON,
+            }
+        };
+        for t in &mut read.textures {
+            if t.sync[0] == SYNC_NONE {
+                t.sync[0] = SYNC_ALL;
+                if t.layout[0] != LAYOUT_UNDEFINED && t.access[0] == ACCESS_NO_ACCESS {
+                    t.access[0] = access_for_layout(t.layout[0]);
+                }
+            }
+            if t.sync[1] == SYNC_NONE {
+                if t.layout[1] == LAYOUT_UNDEFINED {
+                    t.layout[1] = LAYOUT_COMMON;
+                    t.sync[1] = SYNC_ALL;
+                    t.access[1] = ACCESS_COMMON;
+                } else {
+                    t.sync[1] = SYNC_ALL;
+                    if t.access[1] == ACCESS_NO_ACCESS {
+                        t.access[1] = access_for_layout(t.layout[1]);
+                    }
+                }
+            }
+        }
         for (texture, &(at, says)) in read.textures.iter().zip(&read.says) {
             list.stated(&read.copies[at], texture.sub, texture.layout[1], says);
         }

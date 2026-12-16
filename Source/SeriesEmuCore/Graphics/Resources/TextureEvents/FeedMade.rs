@@ -194,13 +194,21 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
             continue;
         }
         let key = t.resource as usize;
-        let known = with_objects(|o| {
+        // Single-lock lookup for both cached layout and footprints (avoids double mutex lock per video plane).
+        let (known_layout, cached_fp) = with_objects(|o| {
             o.fed
                 .get(&key)
                 .filter(|f| std::ptr::eq(f.host.as_ptr(), Arc::as_ptr(&host)))
-                .map(|f| f.layout.clone())
+                .map_or((None, None), |f| {
+                    let fp = f
+                        .footprints
+                        .iter()
+                        .find(|(at, _)| *at == from)
+                        .map(|(_, fp)| Arc::clone(fp));
+                    (Some(f.layout.clone()), fp)
+                })
         });
-        let layout = known.or_else(|| {
+        let layout = known_layout.or_else(|| {
             let layout = crate::Graphics::Resource::texture_layout(&t.desc)?
                 .planes
                 .first()?
@@ -234,14 +242,18 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
             Some(r) => (from, r),
             None => (0, vec![(0, layout.size)]),
         };
-        let cached = with_objects(|o| {
-            o.fed.get(&key).and_then(|f| {
-                f.footprints
-                    .iter()
-                    .find(|(at, _)| *at == first)
-                    .map(|(_, f)| Arc::clone(f))
+        let cached = if first == from {
+            cached_fp
+        } else {
+            with_objects(|o| {
+                o.fed.get(&key).and_then(|f| {
+                    f.footprints
+                        .iter()
+                        .find(|(at, _)| *at == first)
+                        .map(|(_, f)| Arc::clone(f))
+                })
             })
-        });
+        };
         let footprints = cached.or_else(|| {
             // SAFETY: live D3D12 texture resource.
             let f = Arc::new(footprints(&unsafe { host.texture.GetDesc() }, first, 0)?);
@@ -267,11 +279,15 @@ pub(in crate::Graphics::Resources::TextureEvents) fn feed_made(
         .map(|(_, _, _, layout, _, _)| layout.size as usize)
         .max()
         .unwrap_or(0);
-    let runs = union(
-        jobs.iter()
-            .flat_map(|(.., runs)| runs.iter().copied())
-            .collect(),
-    );
+    let runs = if jobs.len() == 1 {
+        std::mem::take(&mut jobs[0].5)
+    } else {
+        union(
+            jobs.iter()
+                .flat_map(|(.., runs)| runs.iter().copied())
+                .collect(),
+        )
+    };
     let mut hash = None;
     let mut fed = Vec::with_capacity(jobs.len());
     let ((), _missing) = with_runs(address, size, &runs, Reader::Object, |tiled| {

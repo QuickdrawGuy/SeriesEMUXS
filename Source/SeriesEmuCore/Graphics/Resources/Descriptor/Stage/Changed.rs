@@ -252,24 +252,22 @@ pub(in crate::Graphics::Resources::Descriptor::Stage) static ORDER: Mutex<Order>
 
 impl Order {
     #[inline]
-    pub(in crate::Graphics::Resources::Descriptor::Stage) fn ready(&mut self) -> Vec<Ended> {
+    pub(in crate::Graphics::Resources::Descriptor::Stage) fn ready_into(&mut self, out: &mut Vec<Ended>) {
         if self.ended.is_empty() {
-            return Vec::new();
+            return;
         }
         let oldest = self.live.first().copied().unwrap_or(u64::MAX);
         if self.ended.front().is_none_or(|(stamp, _)| *stamp >= oldest) {
-            return Vec::new();
+            return;
         }
-        let mut ready = Vec::new();
         while self.ended.front().is_some_and(|(stamp, _)| *stamp < oldest) {
             if let Some((_, ended)) = self.ended.pop_front() {
-                ready.push(ended);
+                out.push(ended);
             }
         }
         if self.ended.is_empty() && self.ended.capacity() > 1024 {
             self.ended.shrink_to(256);
         }
-        ready
     }
 }
 
@@ -332,33 +330,38 @@ pub(in crate::Graphics::Resources::Descriptor::Stage) fn retire_all(
     let Some(first) = iter.next() else {
         return;
     };
-    let ready = {
-        let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
-        let stamp = order.serial;
-        let push_one = |order: &mut Order, item: Ended| {
-            count(match item {
-                Ended::Kept(_) => N::EndedViews,
-                Ended::Set(_) => N::EndedSets,
-            });
-            order.ended.push_back((stamp, item));
-        };
-        push_one(&mut order, first);
-        for item in iter {
-            push_one(&mut order, item);
-        }
-        let ready = order.ready();
+    thread_local! {
+        static READY_SCRATCH: std::cell::RefCell<Vec<Ended>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    READY_SCRATCH.with_borrow_mut(|ready| {
+        ready.clear();
+        {
+            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+            let stamp = order.serial;
+            let push_one = |order: &mut Order, item: Ended| {
+                count(match item {
+                    Ended::Kept(_) => N::EndedViews,
+                    Ended::Set(_) => N::EndedSets,
+                });
+                order.ended.push_back((stamp, item));
+            };
+            push_one(&mut order, first);
+            for item in iter {
+                push_one(&mut order, item);
+            }
+            order.ready_into(ready);
 
-        if order.ended.len() > WAITING_MOST {
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            if !ONCE.is_completed() {
-                let waiting = order.ended.len();
-                let age = order.serial - order.live.first().copied().unwrap_or(order.serial);
-                ONCE.call_once(|| warn_waiting_most(waiting, age));
+            if order.ended.len() > WAITING_MOST {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                if !ONCE.is_completed() {
+                    let waiting = order.ended.len();
+                    let age = order.serial - order.live.first().copied().unwrap_or(order.serial);
+                    ONCE.call_once(|| warn_waiting_most(waiting, age));
+                }
             }
         }
-        ready
-    };
-    drop(ready);
+        ready.clear();
+    });
 }
 
 pub(in crate::Graphics::Resources::Descriptor::Stage) const WAITING_MOST: usize = 1 << 16;
@@ -391,12 +394,18 @@ impl Live {
         }
         let serial = self.0;
         self.0 = 0;
-        let ready = {
-            let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
-            order.live.remove(&serial);
-            order.ready()
-        };
-        drop(ready);
+        thread_local! {
+            static END_READY_SCRATCH: std::cell::RefCell<Vec<Ended>> = const { std::cell::RefCell::new(Vec::new()) };
+        }
+        END_READY_SCRATCH.with_borrow_mut(|ready| {
+            ready.clear();
+            {
+                let mut order = ORDER.lock().unwrap_or_else(|e| e.into_inner());
+                order.live.remove(&serial);
+                order.ready_into(ready);
+            }
+            ready.clear();
+        });
     }
 }
 
@@ -609,16 +618,17 @@ pub(crate) fn seq() -> u64 {
     SEQ.load(SeqCst)
 }
 
-pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Vec<(u64, u64)>> {
+pub(crate) fn changes_in_into(after: u64, upto: u64, out: &mut Vec<(u64, u64)>) -> bool {
+    out.clear();
     if upto <= after {
-        return Some(Vec::new());
+        return true;
     }
     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     if log.front().is_none_or(|c| c.0 > after + 1) {
-        return None;
+        return false;
     }
     let cap = (upto - after).min(log.len() as u64) as usize;
-    let mut out = Vec::with_capacity(cap);
+    out.reserve(cap);
     for &(seq, start, end) in log.iter().rev() {
         if seq > upto {
             continue;
@@ -628,7 +638,13 @@ pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Vec<(u64, u64)>> {
         }
         out.push((start, end));
     }
-    Some(out)
+    true
+}
+
+#[allow(dead_code)]
+pub(crate) fn changes_in(after: u64, upto: u64) -> Option<Vec<(u64, u64)>> {
+    let mut out = Vec::new();
+    changes_in_into(after, upto, &mut out).then_some(out)
 }
 
 pub(crate) type Resolved = (Arc<crate::Graphics::Shadow::Shadow>, u64, u64);
@@ -640,6 +656,9 @@ pub(crate) type Answer<'a> = (
 );
 
 pub(crate) fn met_since(stamp: u64, (start, end): (u64, u64)) -> bool {
+    if SEQ.load(Acquire) <= stamp {
+        return false;
+    }
     let log = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
     if log
         .get(log.len().saturating_sub(MET_SCAN))

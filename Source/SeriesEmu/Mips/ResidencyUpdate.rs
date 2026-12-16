@@ -344,6 +344,7 @@ pub(in crate::Mips) fn commit_levels(t: &At, texinfo: usize, entry: Entry) {
 }
 
 pub(in crate::Mips) fn drop_levels(t: &At, texinfo: usize, entry: Entry, counter: &mut i32) {
+    SeriesEmuCore::System::DebugMode::record_mip_drop();
     let slot = t.slot(texinfo);
     let (cur, w) = (entry.cur(), entry.wanted());
     if cur == 0 && w == 0 {
@@ -379,6 +380,8 @@ pub(in crate::Mips) fn drop_levels(t: &At, texinfo: usize, entry: Entry, counter
         if u32::from(slot.resident()) > w {
             slot.set_resident(w);
         }
+        /*Update descriptor min-LOD immediately so shaders never sample unmapped top mips (fixes mip/LOD flicker).*/
+        t.set_min_mip(slot.texture(), slot.shown(class));
         return;
     };
     if keep {
@@ -504,6 +507,7 @@ pub(in crate::Mips) extern "system" fn swap_in(texinfo: u64, entry: u64) -> u64 
 }
 
 pub(in crate::Mips) fn swap_levels(t: &At, texinfo: usize, entry: Entry) {
+    SeriesEmuCore::System::DebugMode::record_mip_swap();
     let slot = t.slot(texinfo);
     let texture = slot.texture();
     if texture == 0 {

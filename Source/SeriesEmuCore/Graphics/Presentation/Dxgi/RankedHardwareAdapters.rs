@@ -376,6 +376,15 @@ pub fn check_present_hr_or_fail(hr: windows::core::HRESULT, frame: u64) {
     }
 }
 
+pub fn primary_gpu_summary() -> Option<(String, u64, u32)>
+{
+    let adapters = ranked_hardware_adapters();
+    let a = adapters.first()?;
+    // SAFETY: live IDXGIAdapter1 from ranked_hardware_adapters.
+    let vendor_id = unsafe { a.adapter.GetDesc1().ok().map_or(0, |d| d.VendorId) };
+    Some((a.name.clone(), a.dedicated_bytes, vendor_id))
+}
+
 pub fn present_checked(swap_chain: &IDXGISwapChain3, frame: u64, allow_tearing: bool) {
     let use_tearing = allow_tearing && !present_tearing_refused();
     let flags = if use_tearing {

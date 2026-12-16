@@ -287,14 +287,20 @@ pub(crate) fn around(
     };
     let resource = texture.as_raw();
 
-    let (sync, held) = if layout == LAYOUT_UNDEFINED {
-        (SYNC_NONE, ACCESS_NO_ACCESS)
+    let held = if layout == LAYOUT_UNDEFINED {
+        ACCESS_NO_ACCESS
     } else {
-        (SYNC_ALL, ACCESS_COMMON)
+        ACCESS_COMMON
+    };
+    /*Never use SYNC_NONE on either side so resources accessed earlier or later in the same ExecuteCommandLists stay synchronized (fixes D3D12 ERROR ID=1417).*/
+    let back_layout = if layout == LAYOUT_UNDEFINED {
+        LAYOUT_COMMON
+    } else {
+        layout
     };
     [
         Texture {
-            sync: [sync, used],
+            sync: [SYNC_ALL, used],
             access: [held, access],
             layout: [layout, to],
             resource,
@@ -302,9 +308,9 @@ pub(crate) fn around(
             flags: 0,
         },
         Texture {
-            sync: [used, sync],
-            access: [access, held],
-            layout: [to, layout],
+            sync: [used, SYNC_ALL],
+            access: [access, ACCESS_COMMON],
+            layout: [to, back_layout],
             resource,
             sub,
             flags: 0,

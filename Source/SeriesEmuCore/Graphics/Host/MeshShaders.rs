@@ -200,6 +200,9 @@ impl Host {
                 list7,
                 deferred: Mutex::default(),
                 held_lately: Default::default(),
+                kept_lately: Default::default(),
+                textures_lately: Default::default(),
+                dirty_mask: std::sync::atomic::AtomicU32::new(0),
                 scratch: Mutex::default(),
                 named: Mutex::default(),
                 entries: Mutex::default(),
@@ -340,9 +343,11 @@ impl Host {
         use crate::Graphics::SubmitZones::part;
         let p = part(4);
         let pieces = crate::Graphics::Pieces::take();
-        if !pieces.is_empty() {
+        if !pieces.is_empty()
+        {
             crate::Graphics::Sparse::send(self);
             self.copies_behind_tiles();
+            self.copies_behind_graphics();
         }
         drop(p);
         let p = part(5);
@@ -368,6 +373,10 @@ impl Host {
         let heap_len = heap.as_ref().map_or(0, |(c, _)| c.len());
         let total = piece_len + up.len() + heap_len;
         if total > 0 {
+            if piece_len == 0 {
+                /*Synchronize copy queue behind graphics even when only owned/heap copies are queued.*/
+                self.copies_behind_graphics();
+            }
             let mut merged = Vec::with_capacity(total);
             merged.extend(pieces);
             for send in &up {

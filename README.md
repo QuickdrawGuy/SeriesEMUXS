@@ -1,71 +1,90 @@
 # SeriesEmu
 
-Experimental Xbox Series (Scarlett / GDK) runtime and GPU translation layer for Windows, written in Rust.
+Experimental Xbox Series (Scarlett / GDK) compatibility layer and Direct3D 12 graphics translator for Windows, written in Rust.
 
-`SeriesEmu` provides an independent Rust implementation of console system services alongside a Direct3D 12 graphics backend. It translates title shader containers into host DXIL and maps the GPU command stream directly to D3D12, with optional support for DLSS/FSR upscaling and frame generation.
-
-> **Note:** This repository contains source code only. It does not include or distribute game files, firmware, system libraries, or encryption keys.
+> **Legal Notice:** SeriesEmu is an independent, clean-room interoperability project and is not affiliated with, sponsored by, or endorsed by Microsoft, NVIDIA, AMD, or any software publisher. This repository contains source code only. It does **not** include, distribute, or link to copyrighted game files, console firmware, decryption keys, shader caches, artwork, or proprietary SDK binaries. Users must supply their own legally obtained, unencrypted title files.
 
 ---
 
-## Showcase
-<img width="800" height="500" alt="Screenshot 2026-12-12 224732" src="https://github.com/user-attachments/assets/836c758b-be7b-47f4-9772-3741c7972b26" />
+## Overview
 
+SeriesEmu implements console system services in Rust alongside a native Direct3D 12 Enhanced Barriers renderer. It translates console shader containers to host DXIL and maps GPU command streams directly to D3D12, with optional upscaling and frame generation.
 
-## Architecture & Scope
-
-* **System Runtime:** Independent Rust implementation of core GDK / console OS services.
-* **Shader Translation:** Converts console shader containers into host-compatible DXIL.
-* **Graphics Backend:** Native D3D12 renderer with optional DLSS and FSR integration.
-
-### Out of Scope
-
-* **No Content Distribution:** Nothing playable ships with this repository.
-* **No Circumvention:** Contains no decryption routines, key management, or package-dumping utilities.
-* **No Affiliation:** Independent project; not affiliated with or endorsed by Microsoft, NVIDIA, AMD, or any publisher.
+- **Multi-Title Launcher:** Console-style home dashboard with a multi-title library, per-title profile and preset selection, save backup/import, shader cache management, and keyboard/mouse/XInput controller navigation.
+- **Upscaling & Frame Generation:** Supports NVIDIA DLSS, AMD FSR, and native output. Enabling Frame Generation automatically routes to NVIDIA DLSS Frame Generation on supported RTX GPUs and AMD FSR 3 Frame Generation on AMD, Intel, or FSR paths.
+- **Automatic VRAM Scaling:** Keeps the same launcher presets across all hardware while silently scaling streaming budgets, mip retention, and idle heap release for 4 GB, 6 GB, 8 GB, and 12+ GB GPUs.
+- **Shader Prewarming:** Overlaps IR translation with multithreaded D3D12 pipeline compilation to reduce runtime stutter.
+- **Diagnostics Mode:** Off by default (zero runtime overhead, crash-only logging). When enabled in the launcher or via `--debug-mode`, writes D3D12 validation, stutter snapshots, per-frame metrics, CPU zone timings, and VRAM telemetry to `%LOCALAPPDATA%\SeriesEmu\logs\`.
 
 ---
 
-## Prerequisites
+## Requirements
 
-* **OS:** Windows 10 or Windows 11 (`x86_64`)
-* **Hardware:** D3D12-capable GPU (hardware ray tracing and DLSS require corresponding GPU support)
-* **Toolchain:** Rust `1.88` or newer
-* **Software:** Legally obtained game binaries
+| Component | Requirement |
+| --- | --- |
+| Operating System | Windows 10 or Windows 11 (`x86_64`) |
+| GPU | Direct3D 12 Feature Level 12_0+ (NVIDIA, AMD, or Intel) |
+| Rust Toolchain | Rust `1.88` or newer |
+| Optional Runtimes | User-supplied D3D12 Agility SDK, NVIDIA Streamline / DLSS, or AMD FidelityFX SDK DLLs |
+
+### VRAM Tier Behavior
+
+| Detected VRAM | Automatic Behavior |
+| --- | --- |
+| 4 GB / 6 GB | Tightened streaming & mip budgets; Series X profile, hardware ray tracing, and incompatible frame-generation modes are disabled automatically |
+| 8 GB | Series S profile and 2x frame generation supported with automatic streaming headroom |
+| 12 GB+ | Unthrottled streaming budgets, Series X profile, and hardware ray tracing |
 
 ---
 
-## Build & Usage
+## Build & Run
 
-### Building from Source
+### Build from Source
 
 ```powershell
 ./build.ps1
 ```
 
-The compiled binary is output to `executable/SeriesEmu.exe`.
+Outputs `executable/SeriesEmu.exe`.
 
-### Running
-
-Launch a title directly from the command line:
+### Usage
 
 ```powershell
+# Open the launcher dashboard
+./executable/SeriesEmu.exe
+
+# Launch a user-supplied title executable directly
 ./executable/SeriesEmu.exe play <path-to-title-executable>
+
+# Precompile recorded Tier-1 pipelines
+./executable/SeriesEmu.exe preload --used
 ```
 
-Alternatively, run `SeriesEmu.exe` without arguments to open the launcher interface.
+---
+
+## Hotkeys
+
+| Key | Action |
+| --- | --- |
+| `F10` | Toggle performance overlay |
+| `F11` | Toggle borderless fullscreen |
+| `F12` | Save PNG screenshot to `%LOCALAPPDATA%\SeriesEmu\screenshots\` |
+
+---
+
+## Legal, Copyright & DMCA Compliance
+
+This software is developed solely for research, preservation, and software interoperability purposes. All compatibility behavior is derived from public documentation and clean-room analysis.
+
+- **No Content or Proprietary Binaries:** Nothing playable ships with this repository. All third-party runtime DLLs (Agility SDK, DLSS, FidelityFX) are loaded dynamically at runtime and must be supplied separately by the user.
+- **No Circumvention:** SeriesEmu contains no DRM bypasses, decryption routines, key material, or package-dumping utilities.
+- **Independent Shaders:** Any optional replacement HLSL shaders included in the repository are independently authored for PC Direct3D 12 compatibility.
+- **Trademarks:** All product names, console names, and trademarks belong to their respective owners and are used strictly for technical identification.
+- **Contributions:** Pull requests or issues containing copyrighted assets, firmware, encryption keys, package dumps, or links to such material will be rejected immediately.
+- **Rights Holders:** If you believe any material in this repository infringes on your rights, open an issue with specifics for prompt review and removal.
 
 ---
 
 ## Credits
 
 SeriesEmu is originally based on **xcl** by **Ivall**.
-
----
-
-## Legal & Contributions
-
-This software is developed strictly for research and interoperability purposes. All compatibility behavior is derived from public documentation and black-box hardware observation.
-
-* **Rights Holders:** If you believe any material in this repository infringes on your rights, please open an issue for prompt review and removal.
-* **Contributions:** Pull requests or issues containing copyrighted assets, firmware, encryption keys, package dumps, or links to such material will be rejected immediately.

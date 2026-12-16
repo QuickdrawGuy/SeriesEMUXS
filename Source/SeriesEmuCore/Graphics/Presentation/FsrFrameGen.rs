@@ -179,19 +179,6 @@ struct Generate {
     frame: u64,
 }
 
-#[repr(C)]
-#[derive(Default)]
-struct MemoryUsage {
-    total: u64,
-    aliasable: u64,
-}
-
-#[repr(C)]
-struct MemoryQuery {
-    header: Header,
-    usage: *mut MemoryUsage,
-}
-
 const _: () = {
     assert!(std::mem::size_of::<Resource>() == 48);
     assert!(std::mem::size_of::<CreateDesc>() == 40);
@@ -230,8 +217,6 @@ pub(crate) struct Context {
     next: AtomicU64,
 
     pub(crate) provider: String,
-
-    pub(crate) memory: u64,
 }
 
 // SAFETY: the runtime's handle, used under [`crate::gfx::dlssfg`]'s lock.
@@ -383,22 +368,10 @@ impl Context {
             format = format.0,
             "SeriesEmu FSR FG: confirmed frame generation provider (2x max)"
         );
-        let mut usage = MemoryUsage::default();
-        let mut query = MemoryQuery {
-            header: Header::new(Ffx::QUERY_FRAMEGENERATION_GPU_MEMORY_USAGE),
-            usage: &mut usage,
-        };
-        // SAFETY: a context the runtime made; it writes the usage.
-        let memory = if unsafe { (api.query)(&mut handle, &mut query.header) } == OK {
-            usage.total
-        } else {
-            0
-        };
         Ok(Context {
             handle,
             next: AtomicU64::new(0),
             provider,
-            memory,
         })
     }
 

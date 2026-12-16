@@ -29,22 +29,28 @@ pub(in crate::Graphics::Lighting::Ambient) fn ambient_filter() -> u32 {
     })
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn default_ambient_filter(indoor_bloom_fix: bool) -> u32 {
-    if indoor_bloom_fix { 2 } else { 0 }
+pub(in crate::Graphics::Lighting::Ambient) fn default_ambient_filter(_indoor_bloom_fix: bool) -> u32
+{
+    /*Scrub neon-green RT-OFF screen-probe garbage (bit 2) while skipping the magenta/blue killer (bit 4) so blue police lights stay clean.*/
+    3
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn parse_ambient_filter(raw: Option<&str>, default_kinds: u32) -> u32 {
+pub(in crate::Graphics::Lighting::Ambient) fn parse_ambient_filter(raw: Option<&str>, default_kinds: u32) -> u32
+{
     raw.and_then(|v| v.trim().parse::<u32>().ok())
-        .filter(|&v| v <= 2)
+        .filter(|&v| v <= 3)
         .unwrap_or(default_kinds)
 }
 
-pub(in crate::Graphics::Lighting::Ambient) fn probe_filter_flags(chroma: bool, filter: u32) -> u32 {
+pub(in crate::Graphics::Lighting::Ambient) fn probe_filter_flags(chroma: bool, filter: u32) -> u32
+{
     let mut flags = u32::from(chroma);
-    if filter >= 2 {
-        flags |= 2;
-    } else if filter == 0 {
-        flags |= 4;
+    match filter
+    {
+        0 => flags |= 4,
+        1 => {}
+        2 => flags |= 2,
+        _ => flags |= 4 | 2,
     }
     flags
 }

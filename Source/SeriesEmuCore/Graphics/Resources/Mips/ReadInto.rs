@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Acquire, Ordering::Release};
 pub const HANDLE: u64 = 1 << 62;
 
 #[inline(always)]
-pub const fn is_handle(value: u64) -> bool {
+pub const fn is_handle(value: u64) -> bool
+{
     (value & HANDLE) != 0
 }
 
@@ -15,13 +16,16 @@ pub(crate) const RECORD_BITS: u32 = INDEX_BITS + GENERATION_BITS;
 pub(in crate::Graphics::Resources::Mips) const RECORD_MASK: u64 = (1 << RECORD_BITS) - 1;
 
 #[inline(always)]
-pub(in crate::Graphics::Resources::Mips) const fn handle_of(index: u32, generation: u16) -> u64 {
+pub(in crate::Graphics::Resources::Mips) const fn handle_of(index: u32, generation: u16) -> u64
+{
     HANDLE | ((generation as u64) << INDEX_BITS) | (index as u64)
 }
 
 #[inline(always)]
-pub(in crate::Graphics::Resources::Mips) const fn parts(value: u64) -> Option<(u32, u16)> {
-    if !is_handle(value) || (value & !(HANDLE | RECORD_MASK)) != 0 {
+pub(in crate::Graphics::Resources::Mips) const fn parts(value: u64) -> Option<(u32, u16)>
+{
+    if !is_handle(value) || (value & !(HANDLE | RECORD_MASK)) != 0
+    {
         return None;
     }
     Some((
@@ -31,26 +35,31 @@ pub(in crate::Graphics::Resources::Mips) const fn parts(value: u64) -> Option<(u
 }
 
 #[inline(always)]
-pub(crate) const fn to_record(value: u64) -> u64 {
-    match parts(value) {
+pub(crate) const fn to_record(value: u64) -> u64
+{
+    match parts(value)
+    {
         Some(_) => value & RECORD_MASK,
         None => value & ((1 << INDEX_BITS) - 1),
     }
 }
 
 #[inline(always)]
-pub(crate) const fn from_record(bits: u64) -> u64 {
+pub(crate) const fn from_record(bits: u64) -> u64
+{
     HANDLE | (bits & RECORD_MASK)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
+pub enum Kind
+{
     Whole,
     InPlace,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Range {
+pub struct Range
+{
     pub kind: Kind,
     pub texinfo: usize,
     pub class: u64,
@@ -63,20 +72,24 @@ pub struct Range {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Content {
+pub struct Content
+{
     pub path: u32,
     pub index: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MipIdentity {
+pub(crate) enum MipIdentity
+{
     Content(u32, u32),
     Texinfo(usize),
 }
 
-impl MipIdentity {
+impl MipIdentity
+{
     #[inline(always)]
-    pub(crate) fn of_range(range: &Range) -> Option<Self> {
+    pub(crate) fn of_range(range: &Range) -> Option<Self>
+    {
         range
             .content
             .map(|c| Self::Content(c.path, c.index))
@@ -85,7 +98,8 @@ impl MipIdentity {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(in crate::Graphics::Resources::Mips) struct Name {
+pub(in crate::Graphics::Resources::Mips) struct Name
+{
     pub(in crate::Graphics::Resources::Mips) path: u32,
     pub(in crate::Graphics::Resources::Mips) index: u32,
     pub(in crate::Graphics::Resources::Mips) first: u32,
@@ -93,7 +107,8 @@ pub(in crate::Graphics::Resources::Mips) struct Name {
 
 pub(in crate::Graphics::Resources::Mips) type Hashes = BTreeMap<(u32, u32), (u64, Kind, bool)>;
 
-pub(in crate::Graphics::Resources::Mips) struct Change {
+pub(in crate::Graphics::Resources::Mips) struct Change
+{
     pub(in crate::Graphics::Resources::Mips) id: u64,
     pub(in crate::Graphics::Resources::Mips) first: u32,
     pub(in crate::Graphics::Resources::Mips) new: (u32, u32),
@@ -110,7 +125,8 @@ pub(in crate::Graphics::Resources::Mips) struct Change {
     pub(in crate::Graphics::Resources::Mips) hashes: Hashes,
 }
 
-pub(in crate::Graphics::Resources::Mips) struct Record {
+pub(in crate::Graphics::Resources::Mips) struct Record
+{
     pub(in crate::Graphics::Resources::Mips) range: Range,
     pub(in crate::Graphics::Resources::Mips) key: [u32; 14],
     pub(in crate::Graphics::Resources::Mips) shown: Option<(u32, Arc<Shape>, Arc<Hosted>)>,
@@ -122,7 +138,8 @@ pub(in crate::Graphics::Resources::Mips) struct Record {
     pub(in crate::Graphics::Resources::Mips) loaded: Option<Box<Loading>>,
 }
 
-pub(in crate::Graphics::Resources::Mips) struct Buffer {
+pub(in crate::Graphics::Resources::Mips) struct Buffer
+{
     pub(in crate::Graphics::Resources::Mips) handle: u64,
     pub(in crate::Graphics::Resources::Mips) change: Option<u64>,
     pub(in crate::Graphics::Resources::Mips) offset: u64,
@@ -133,44 +150,50 @@ pub(in crate::Graphics::Resources::Mips) struct Buffer {
     pub(in crate::Graphics::Resources::Mips) check: Option<Box<Check>>,
 }
 
-pub(in crate::Graphics::Resources::Mips) struct Memory {
+pub(in crate::Graphics::Resources::Mips) struct Memory
+{
     pub(in crate::Graphics::Resources::Mips) at: *mut u8,
     pub(in crate::Graphics::Resources::Mips) len: usize,
 }
 
-// SAFETY: heap buffer written by storage workers and read after completion.
+/*Heap buffer written by storage workers and read after completion*/
 unsafe impl Send for Memory {}
 unsafe impl Sync for Memory {}
 
-impl Memory {
+impl Memory
+{
     #[inline]
-    pub(in crate::Graphics::Resources::Mips) fn zeroed(len: usize) -> Arc<Memory> {
+    pub(in crate::Graphics::Resources::Mips) fn zeroed(len: usize) -> Arc<Memory>
+    {
         let at = Box::into_raw(vec![0u8; len].into_boxed_slice()).cast::<u8>();
         Arc::new(Memory { at, len })
     }
 
     #[inline(always)]
-    pub(in crate::Graphics::Resources::Mips) unsafe fn bytes(&self) -> &[u8] {
-        // SAFETY: allocation stays live for the lifetime of `self`.
+    pub(in crate::Graphics::Resources::Mips) unsafe fn bytes(&self) -> &[u8]
+    {
         unsafe { std::slice::from_raw_parts(self.at, self.len) }
     }
 }
 
-impl Drop for Memory {
+impl Drop for Memory
+{
     #[inline]
-    fn drop(&mut self) {
-        // SAFETY: paired with `Box::into_raw` in `Memory::zeroed`.
+    fn drop(&mut self)
+    {
         drop(unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(self.at, self.len)) });
     }
 }
 
-pub struct Hold {
+pub struct Hold
+{
     pub(in crate::Graphics::Resources::Mips) memory: Arc<Memory>,
     pub(in crate::Graphics::Resources::Mips) from: usize,
     pub(in crate::Graphics::Resources::Mips) len: usize,
 }
 
-pub(in crate::Graphics::Resources::Mips) struct Check {
+pub(in crate::Graphics::Resources::Mips) struct Check
+{
     pub(in crate::Graphics::Resources::Mips) name: Name,
     pub(in crate::Graphics::Resources::Mips) key: [u32; 14],
     pub(in crate::Graphics::Resources::Mips) kind: Kind,
@@ -182,13 +205,15 @@ pub(in crate::Graphics::Resources::Mips) struct Check {
     pub(in crate::Graphics::Resources::Mips) expected: Option<Arc<Hashes>>,
 }
 
-pub(in crate::Graphics::Resources::Mips) struct Slot {
+pub(in crate::Graphics::Resources::Mips) struct Slot
+{
     pub(in crate::Graphics::Resources::Mips) generation: u16,
     pub(in crate::Graphics::Resources::Mips) record: Option<Record>,
 }
 
 #[derive(Default)]
-pub(in crate::Graphics::Resources::Mips) struct Mips {
+pub(in crate::Graphics::Resources::Mips) struct Mips
+{
     pub(in crate::Graphics::Resources::Mips) slots: Vec<Slot>,
     pub(in crate::Graphics::Resources::Mips) free: VecDeque<u32>,
     pub(in crate::Graphics::Resources::Mips) buffers: BTreeMap<usize, Buffer>,
@@ -198,49 +223,58 @@ pub(in crate::Graphics::Resources::Mips) struct Mips {
 pub(in crate::Graphics::Resources::Mips) static MIPS: Mutex<Option<Mips>> = Mutex::new(None);
 
 #[inline]
-pub(in crate::Graphics::Resources::Mips) fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R {
+pub(in crate::Graphics::Resources::Mips) fn with_mips<R>(f: impl FnOnce(&mut Mips) -> R) -> R
+{
     let mut g = MIPS.lock().unwrap_or_else(|e| e.into_inner());
     f(g.get_or_insert_with(Mips::default))
 }
 
 pub(in crate::Graphics::Resources::Mips) static BUFFERS: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) enum Op {
-    Upload {
+pub(crate) enum Op
+{
+    Upload
+    {
         into: Arc<Hosted>,
         buffer: ID3D12Resource,
         copies: Vec<(u32, D3D12_PLACED_SUBRESOURCE_FOOTPRINT)>,
     },
-    Copy {
+    Copy
+    {
         from: Arc<Hosted>,
         into: Arc<Hosted>,
         subresources: Vec<(u32, u32)>,
     },
-    Shows {
+    Shows
+    {
         handle: u64,
         hosted: Arc<Hosted>,
     },
 }
 
-// SAFETY: D3D12 resources are free-threaded.
+/*D3D12 resources are free-threaded*/
 unsafe impl Send for Op {}
 
 pub(in crate::Graphics::Resources::Mips) static OPS: Mutex<Vec<Op>> = Mutex::new(Vec::new());
 pub(in crate::Graphics::Resources::Mips) static OPS_NONEMPTY: AtomicBool = AtomicBool::new(false);
 
 #[inline]
-pub(in crate::Graphics::Resources::Mips) fn queue(ops: impl IntoIterator<Item = Op>) {
+pub(in crate::Graphics::Resources::Mips) fn queue(ops: impl IntoIterator<Item = Op>)
+{
     let mut guard = OPS.lock().unwrap_or_else(|e| e.into_inner());
     let before = guard.len();
     guard.extend(ops);
-    if guard.len() > before {
+    if guard.len() > before
+    {
         OPS_NONEMPTY.store(true, Release);
     }
 }
 
 #[inline]
-pub(crate) fn take() -> Vec<Op> {
-    if !OPS_NONEMPTY.load(Acquire) {
+pub(crate) fn take() -> Vec<Op>
+{
+    if !OPS_NONEMPTY.load(Acquire)
+    {
         return Vec::new();
     }
     let mut guard = OPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -252,7 +286,8 @@ pub(crate) fn take() -> Vec<Op> {
 pub(in crate::Graphics::Resources::Mips) fn record(
     m: &mut Mips,
     handle: u64,
-) -> Result<&mut Record, usize> {
+) -> Result<&mut Record, usize>
+{
     record_in(&mut m.slots, handle)
 }
 
@@ -260,13 +295,16 @@ pub(in crate::Graphics::Resources::Mips) fn record(
 pub(in crate::Graphics::Resources::Mips) fn record_in(
     slots: &mut [Slot],
     handle: u64,
-) -> Result<&mut Record, usize> {
+) -> Result<&mut Record, usize>
+{
     let (index, generation) = parts(handle).ok_or(UNKNOWN)?;
-    let slot = slots.get_mut(index as usize).ok_or(UNKNOWN)?;
-    if generation == 0 {
+    if generation == 0
+    {
         return Err(UNKNOWN);
     }
-    if slot.generation != generation {
+    let slot = slots.get_mut(index as usize).ok_or(UNKNOWN)?;
+    if slot.generation != generation
+    {
         return Err(STALE);
     }
     slot.record.as_mut().ok_or(STALE)
@@ -277,22 +315,26 @@ pub(in crate::Graphics::Resources::Mips) fn open_change(
     r: &mut Record,
     first: u32,
     new: (u32, u32),
-) {
+)
+{
     let shape = crate::Graphics::TextureEvents::handle_shape(&r.key, first);
     let name = r.range.content.filter(|_| !r.range.cpu_read).map(|c| Name {
         path: c.path,
         index: c.index,
         first,
     });
-    let found = match (&shape, name) {
+    let found = match (&shape, name)
+    {
         (Some(_), Some(name)) => store.find(name, &r.key, r.range.texinfo),
         _ => None,
     };
-    let (hosted, found, found_hashes) = match found {
+    let (hosted, found, foundHashes) = match found
+    {
         Some((hosted, hashes)) => (Some(hosted), true, hashes),
         None => (shape.as_deref().and_then(Hosted::for_handle), false, None),
     };
-    if shape.is_none() {
+    if shape.is_none()
+    {
         premise(PLACE, || {
             format!(
                 "the layout library knows no console layout of texinfo {:#x}'s description (class {:#x}): its levels \
@@ -316,27 +358,26 @@ pub(in crate::Graphics::Resources::Mips) fn open_change(
         cpu_slices: BTreeMap::new(),
         name,
         found,
-        found_hashes,
+        found_hashes: foundHashes,
         hashes: Hashes::new(),
     });
 }
 
 #[inline]
-pub(in crate::Graphics::Resources::Mips) fn levels_of(r: &Record) -> u32 {
+pub(in crate::Graphics::Resources::Mips) fn levels_of(r: &Record) -> u32
+{
     crate::Graphics::TextureEvents::handle_shape(&r.key, 0).map_or(0, |s| s.layout().desc.mips)
 }
 
-pub fn hand_out(range: &Range) -> u64 {
+pub fn hand_out(range: &Range) -> u64
+{
     add(
-        if range.kind == Kind::Whole {
-            HANDED_WHOLE
-        } else {
-            HANDED_IN_PLACE
-        },
+        if range.kind == Kind::Whole { HANDED_WHOLE } else { HANDED_IN_PLACE },
         1,
     );
     let key = crate::Graphics::Resource::placed_desc_key(&range.desc);
-    if range.content.is_none() && !range.cpu_read {
+    if range.content.is_none() && !range.cpu_read
+    {
         let texinfo = range.texinfo;
         premise(KEPT_UNNAMED, || {
             format!("texinfo {texinfo:#x} handed out with no name: its textures are not kept")
@@ -362,24 +403,29 @@ pub fn hand_out(range: &Range) -> u64 {
             (range.first, mips.max(range.first)),
         );
         let handle = insert(m, record);
-        if handle != HANDLE {
+        if handle != HANDLE
+        {
             crate::Graphics::TextureEvents::handle_created(handle);
         }
         handle
     })
 }
 
-pub(in crate::Graphics::Resources::Mips) fn insert(m: &mut Mips, record: Record) -> u64 {
-    let index = match m.free.pop_front() {
+pub(in crate::Graphics::Resources::Mips) fn insert(m: &mut Mips, record: Record) -> u64
+{
+    let index = match m.free.pop_front()
+    {
         Some(i) => i,
-        None if m.slots.len() < (1 << INDEX_BITS) => {
+        None if m.slots.len() < (1 << INDEX_BITS) =>
+        {
             m.slots.push(Slot {
                 generation: 1,
                 record: None,
             });
             m.slots.len() as u32 - 1
         }
-        None => {
+        None =>
+        {
             premise(UNKNOWN, || {
                 "every handle index is in use: a handle of no record is handed out".into()
             });
@@ -396,21 +442,28 @@ pub(in crate::Graphics::Resources::Mips) fn insert(m: &mut Mips, record: Record)
 pub(in crate::Graphics::Resources::Mips) fn mip_record(
     m: &mut Mips,
     handle: u64,
-) -> Result<&mut Record, usize> {
+) -> Result<&mut Record, usize>
+{
     record(m, handle).and_then(|r| {
-        if r.loaded.is_some() {
+        if r.loaded.is_some()
+        {
             Err(OTHER_KIND)
-        } else {
+        }
+        else
+        {
             Ok(r)
         }
     })
 }
 
-pub(in crate::Graphics::Resources::Mips) fn free(m: &mut Mips, handle: u64) {
-    let Some((index, _)) = parts(handle) else {
+pub(in crate::Graphics::Resources::Mips) fn free(m: &mut Mips, handle: u64)
+{
+    let Some((index, _)) = parts(handle) else
+    {
         return;
     };
-    let Some(slot) = m.slots.get_mut(index as usize) else {
+    let Some(slot) = m.slots.get_mut(index as usize) else
+    {
         return;
     };
     slot.record = None;
@@ -419,17 +472,29 @@ pub(in crate::Graphics::Resources::Mips) fn free(m: &mut Mips, handle: u64) {
     crate::Graphics::TextureEvents::handle_released(handle);
 }
 
-pub fn set_levels(handle: u64, first: u32) -> Option<u32> {
+pub fn set_levels(handle: u64, first: u32) -> Option<u32>
+{
     with_mips(|m| {
-        if let Err(kind) = mip_record(m, handle).map(|_| ()) {
-            premise(kind, || format!("set_levels({handle:#x}, {first})"));
-            return None;
-        }
-        let r = record_in(&mut m.slots, handle).ok()?;
+        let r = match record_in(&mut m.slots, handle)
+        {
+            Ok(r) if r.loaded.is_none() => r,
+            Ok(_) =>
+            {
+                premise(OTHER_KIND, || format!("set_levels({handle:#x}, {first})"));
+                return None;
+            }
+            Err(kind) =>
+            {
+                premise(kind, || format!("set_levels({handle:#x}, {first})"));
+                return None;
+            }
+        };
 
         let before = r
             .changes
-            .back()
+            .iter()
+            .rev()
+            .find(|c| !c.read_failed)
             .map(|c| c.first)
             .or_else(|| r.shown.as_ref().map(|(first, ..)| *first))
             .unwrap_or_else(|| levels_of(r));
@@ -441,36 +506,50 @@ pub fn set_levels(handle: u64, first: u32) -> Option<u32> {
 }
 
 #[inline]
-pub fn wants_reads(handle: u64) -> bool {
-    with_mips(|m| match mip_record(m, handle) {
+pub fn wants_reads(handle: u64) -> bool
+{
+    with_mips(|m| match mip_record(m, handle)
+    {
         Ok(r) => kept_check() || !r.changes.back().is_some_and(|c| !c.issued && c.found),
         Err(_) => true,
     })
 }
 
 #[inline(always)]
-pub fn not_read(len: u64) {
+pub fn not_read(len: u64)
+{
     add(READS_SAVED, 1);
     add(READ_BYTES_SAVED, len);
 }
 
-pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
-    if len == 0 {
+pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8
+{
+    if len == 0
+    {
         return std::ptr::NonNull::<u8>::dangling().as_ptr();
     }
     add(READS, 1);
     add(READ_BYTES, len);
+
+    /*Allocate and zero outside the global MIPS lock*/
+    let memory = Memory::zeroed(len as usize);
+    let at = memory.at;
+
     with_mips(|m| {
         let mut check = None;
-        let change = match mip_record(m, handle) {
-            Err(kind) => {
+        let change = match mip_record(m, handle)
+        {
+            Err(kind) =>
+            {
                 premise(kind, || {
                     format!("read_into({handle:#x}, {offset:#x}, {len:#x})")
                 });
                 None
             }
-            Ok(r) => {
-                if offset.saturating_add(len) > r.range.size {
+            Ok(r) =>
+            {
+                if offset.saturating_add(len) > r.range.size
+                {
                     let size = r.range.size;
                     premise(PLACE, || {
                         format!(
@@ -479,8 +558,10 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                     });
                 }
                 let (key, kind, shifted) = (r.key, r.range.kind, r.range.shifted);
-                match r.changes.back_mut().filter(|c| !c.issued) {
-                    Some(c) if c.found => {
+                match r.changes.back_mut().filter(|c| !c.issued)
+                {
+                    Some(c) if c.found =>
+                    {
                         if let (true, Some(name), Some(shape), Some(hosted)) =
                             (kept_check(), c.name, c.shape.as_ref(), c.hosted.as_ref())
                         {
@@ -495,7 +576,9 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                                 hosted: Arc::clone(hosted),
                                 expected: c.found_hashes.clone(),
                             }));
-                        } else {
+                        }
+                        else
+                        {
                             premise(KEPT_READ, || {
                                 format!(
                                     "read_into({handle:#x}, {offset:#x}, {len:#x}) of a change answered from the store"
@@ -504,11 +587,13 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                         }
                         None
                     }
-                    Some(c) => {
+                    Some(c) =>
+                    {
                         c.open += 1;
                         Some(c.id)
                     }
-                    None => {
+                    None =>
+                    {
                         premise(NO_CHANGE, || {
                             format!(
                                 "read_into({handle:#x}, {offset:#x}, {len:#x}) with no change open"
@@ -519,8 +604,7 @@ pub fn read_into(handle: u64, offset: u64, len: u64) -> *mut u8 {
                 }
             }
         };
-        let memory = Memory::zeroed(len as usize);
-        let at = memory.at;
+
         m.buffers.insert(
             at as usize,
             Buffer {

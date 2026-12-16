@@ -350,12 +350,27 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn worker_count() -> usize {
 
 /// AMD's shader compiler (amdxc64) has crashed with many pipelines made at once: at most
 /// this many at a time on an AMD card.
-const AMD_MOST_WORKERS: usize = 8;
+const AMD_MOST_WORKERS: usize = 4;
+const AMD_LOW_RAM_WORKERS: usize = 2;
+const AMD_LOW_AVAIL_PHYS: u64 = 6 << 30;
 
 fn amd_compile_cap(workers: usize) -> usize {
-    if crate::Graphics::Device::adapter_vendor_id() == 0x1002 && workers > AMD_MOST_WORKERS {
-        tracing::info!(requested_workers = workers, workers = AMD_MOST_WORKERS, "host pipeline workers: AMD card, capped");
-        return AMD_MOST_WORKERS;
+    if crate::Graphics::Device::adapter_vendor_id() == 0x1002 {
+        let low_avail = host_memory_status()
+            .is_some_and(|(_, avail_phys, _)| avail_phys > 0 && avail_phys < AMD_LOW_AVAIL_PHYS);
+        let cap = if is_low_ram_host() || low_avail {
+            AMD_LOW_RAM_WORKERS
+        } else {
+            AMD_MOST_WORKERS
+        };
+        if workers > cap {
+            tracing::info!(
+                requested_workers = workers,
+                workers = cap,
+                "host pipeline workers: AMD card, capped"
+            );
+            return cap;
+        }
     }
     workers
 }
@@ -365,11 +380,17 @@ pub(in crate::Graphics::Pipelines::Pipeline::Make) fn preload_worker_count() -> 
     let total_phys = host_memory_status().map(|(total, _, _)| total);
     let low_ram = is_low_ram_host();
     let ram_cap = ram_worker_cap(total_phys);
-    let default_workers = if low_ram {
+    let default_workers = if low_ram
+    {
         (logical / 2).clamp(2, ram_cap.max(2))
-    } else if total_phys.is_some_and(|total| total >= (24 << 30)) {
+    }
+    else if total_phys.is_some_and(|total| total >= (22 << 30))
+    {
+        /*24 GB Windows laptops report ~23.2-23.7 GiB ullTotalPhys; use all logical cores for offline prewarm.*/
         logical.clamp(2, 32)
-    } else {
+    }
+    else
+    {
         (logical * 3 / 4).clamp(2, 24)
     };
     let env_val = worker_env_val();
@@ -457,6 +478,7 @@ fn init_workers() -> bool {
     for i in 0..urgent_count {
         let spawned = std::thread::Builder::new()
             .name(format!("SeriesEmu-pipelines-urgent-{i}"))
+            .stack_size(8 << 20)
             .spawn(move || {
                 if urgent_prio != 0 {
                     set_current_thread_priority(urgent_prio);
@@ -493,6 +515,7 @@ fn init_workers() -> bool {
     for i in 0..bg_count {
         let spawned = std::thread::Builder::new()
             .name(format!("SeriesEmu-pipelines-{i}"))
+            .stack_size(8 << 20)
             .spawn(move || {
                 crate::System::Threads::hint_background();
                 let mut current_prio = 0;

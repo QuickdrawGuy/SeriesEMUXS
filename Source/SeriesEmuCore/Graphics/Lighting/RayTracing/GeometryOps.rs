@@ -71,13 +71,18 @@ pub(in crate::Graphics::Lighting::RayTracing) fn host_inputs(
     geometries: &[D3D12_RAYTRACING_GEOMETRY_DESC],
     instances: u64,
 ) -> D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
+    let mut build_flags = flags;
+    if top && (build_flags & 0x8) != 0 {
+        /*Promote TLAS PREFER_FAST_BUILD to PREFER_FAST_TRACE for higher ray traversal throughput.*/
+        build_flags = (build_flags & !0x8) | 0x4;
+    }
     D3D12_BUILD_RAYTRACING_ACCELERATION_STRUCTURE_INPUTS {
         Type: if top {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL
         } else {
             D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL
         },
-        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(flags as i32),
+        Flags: D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS(build_flags as i32),
         NumDescs: if top { count } else { geometries.len() as u32 },
         DescsLayout: D3D12_ELEMENTS_LAYOUT_ARRAY,
         Anonymous: if top {
@@ -164,7 +169,7 @@ pub(in crate::Graphics::Lighting::RayTracing) fn geometry(
 ) -> Result<
     (
         D3D12_RAYTRACING_GEOMETRY_DESC,
-        Option<((u64, u64), u32, bool)>,
+        Option<((u64, u64), u32, bool, u32)>,
         Option<((u64, u64), u32)>,
         Option<(u64, [u32; 12])>,
         Seen,
@@ -256,7 +261,8 @@ pub(in crate::Graphics::Lighting::RayTracing) fn geometry(
                 return Err(Refusal::Alignment);
             }
 
-            (0, Some(((gpu & !15, gpu & 15), indices / 3, swap)))
+            let ib_bytes = u32::try_from(len).unwrap_or(u32::MAX);
+            (0, Some(((gpu & !15, gpu & 15), indices / 3, swap, ib_bytes)))
         }
     };
     // SAFETY: triangle descriptions (`describe` makes only those).

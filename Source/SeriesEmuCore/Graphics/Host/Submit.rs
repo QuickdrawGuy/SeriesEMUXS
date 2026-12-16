@@ -48,6 +48,16 @@ impl Host {
         queue: usize,
         after: [u64; 2],
     ) -> Option<(std::sync::MutexGuard<'a, [u64; 2]>, Sent)> {
+        struct SubmitTimer(Option<std::time::Instant>);
+        impl Drop for SubmitTimer {
+            fn drop(&mut self) {
+                if let Some(t0) = self.0 {
+                    crate::System::DebugMode::record_cpu_submit_us(t0.elapsed().as_micros() as u64);
+                }
+            }
+        }
+        let _debug_submit_timer =
+            SubmitTimer(crate::System::DebugMode::is_enabled().then(std::time::Instant::now));
         let queue = if late {
             queue
         } else {
@@ -426,6 +436,11 @@ impl Host {
                             WaitForSingleObject(self.event, INFINITE);
                         }
                         stood(wait_started);
+                        if crate::System::DebugMode::is_enabled() {
+                            crate::System::DebugMode::record_fence_wait_us(
+                                wait_started.elapsed().as_micros() as u64,
+                            );
+                        }
                         working(true);
                     }
                     Err(e) => fail(format_args!(

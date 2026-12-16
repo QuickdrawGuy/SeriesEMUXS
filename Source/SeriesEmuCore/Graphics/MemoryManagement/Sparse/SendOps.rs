@@ -111,7 +111,7 @@ pub(crate) fn send(host: &crate::Graphics::Host::Host) {
     if !maps.is_empty() {
         host.tiles_send(false, |queue| update(queue, &mut maps));
     }
-    if geometry {
+    if geometry || !maps.is_empty() || !unmaps.is_empty() {
         host.geometry_tiles_sent();
     }
 

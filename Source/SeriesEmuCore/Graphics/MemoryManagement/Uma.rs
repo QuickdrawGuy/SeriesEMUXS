@@ -36,6 +36,14 @@ static DEDICATED_BYTES: AtomicU64 = AtomicU64::new(0);
 static DEVICE13_UNSUPPORTED: AtomicBool = AtomicBool::new(false);
 static LOGGED_INIT: AtomicBool = AtomicBool::new(false);
 
+#[inline]
+pub(crate) fn stats() -> (u64, u64)
+{
+    let windows = DEDICATED_WINDOWS.load(Ordering::Relaxed);
+    let bytes = DEDICATED_BYTES.load(Ordering::Relaxed) + SHARED_BYTES.load(Ordering::Relaxed);
+    (windows, bytes)
+}
+
 pub(crate) struct UmaPlaced {
     pub(crate) buffer: ID3D12Resource,
     pub(crate) heap: ID3D12Heap,

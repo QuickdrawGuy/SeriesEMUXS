@@ -203,6 +203,12 @@ impl HostPipeline {
                 }
                 Err(e) => {
                     tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
+                    if crate::System::DebugMode::is_enabled() {
+                        crate::System::DebugMode::log_pso_failure(
+                            &format!("{shaders:?}"),
+                            &format!("compute PSO creation failed: {e}"),
+                        );
+                    }
                     host.log_messages();
                     return (None, false);
                 }
@@ -421,6 +427,12 @@ impl HostPipeline {
             Ok(pso) => pso,
             Err(e) => {
                 tracing::warn!(error = %e, ?shaders, "host pipeline: refused");
+                if crate::System::DebugMode::is_enabled() {
+                    crate::System::DebugMode::log_pso_failure(
+                        &format!("{shaders:?}"),
+                        &format!("graphics PSO creation failed: {e}"),
+                    );
+                }
                 host.log_messages();
                 return (None, false);
             }

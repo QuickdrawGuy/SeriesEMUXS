@@ -507,7 +507,7 @@ pub(in crate::Runtime::Modules::DirectStorage) struct Scheduler {
     pub(in crate::Runtime::Modules::DirectStorage) workers: AtomicUsize,
 }
 
-pub(in crate::Runtime::Modules::DirectStorage) const COST: [u64; 3] = [100, 10, 1];
+pub(in crate::Runtime::Modules::DirectStorage) const COST: [u64; 4] = [200, 25, 4, 1];
 
 pub(in crate::Runtime::Modules::DirectStorage) const STAGING: u64 = 32 << 20;
 

@@ -133,31 +133,118 @@ pub fn set_fps_cap(fps: Option<f64>) {
     FPS_CAP_NS.store(ns, Ordering::Relaxed);
 }
 
-pub fn pace_fps_cap() {
-    let Some(interval) = fps_cap_interval() else {
+#[cfg(windows)]
+fn wait_high_res(rem: Duration)
+{
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::Threading::{
+        CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE,
+        SetWaitableTimerEx, WaitForSingleObject,
+    };
+    const TIMER_ALL_ACCESS: u32 = 0x1F_0003;
+
+    struct HiResTimer(HANDLE);
+    impl Drop for HiResTimer
+    {
+        fn drop(&mut self)
+        {
+            if !self.0.is_null()
+            {
+                // SAFETY: owned Win32 timer handle.
+                unsafe {
+                    CloseHandle(self.0);
+                }
+            }
+        }
+    }
+
+    thread_local! {
+        static TIMER: HiResTimer = {
+            // SAFETY: creates a private high-resolution waitable timer (Win10 1803+).
+            let h = unsafe {
+                CreateWaitableTimerExW(
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                )
+            };
+            HiResTimer(h)
+        };
+    }
+
+    let slept = TIMER.with(|t| {
+        if t.0.is_null()
+        {
+            return false;
+        }
+        /*Relative negative 100-nanosecond ticks.*/
+        let ticks = -((rem.as_nanos() / 100).max(1) as i64);
+        // SAFETY: valid timer handle and stack-allocated due time.
+        let ok = unsafe {
+            SetWaitableTimerEx(t.0, &ticks, 0, None, std::ptr::null(), std::ptr::null(), 0) != 0
+        };
+        if ok
+        {
+            // SAFETY: waits for the armed high-resolution timer to expire.
+            unsafe {
+                WaitForSingleObject(t.0, INFINITE);
+            }
+            true
+        }
+        else
+        {
+            false
+        }
+    });
+    if !slept
+    {
+        std::thread::sleep(rem);
+    }
+}
+
+pub fn pace_fps_cap()
+{
+    let Some(interval) = fps_cap_interval() else
+    {
         return;
     };
+    /*When Frame Generation (DLSS FG / FSR 3 FG) is actively pacing frames, avoid double-pacing against its swapchain pacer.*/
+    if crate::Graphics::DlssFrameGen::generated_each() > 0
+    {
+        return;
+    }
     static NEXT: Mutex<Option<Instant>> = Mutex::new(None);
     let target = {
         let mut next = NEXT.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
-        let deadline = match *next {
+        let deadline = match *next
+        {
             Some(prev) if prev + interval > now => prev + interval,
             _ => now + interval,
         };
         *next = Some(deadline);
         deadline
     };
-    let spin_guard = Duration::from_millis(2);
-    loop {
+    /*Hybrid pacing: high-resolution waitable timer for coarse sleep + 0.75 ms final spin-wait for flat frametimes.*/
+    let spin_guard = Duration::from_micros(750);
+    loop
+    {
         let now = Instant::now();
-        if now >= target {
+        if now >= target
+        {
             break;
         }
         let rem = target - now;
-        if rem > spin_guard {
+        if rem > spin_guard
+        {
+            #[cfg(windows)]
+            wait_high_res(rem - spin_guard);
+            #[cfg(not(windows))]
             std::thread::sleep(rem - spin_guard);
-        } else {
+        }
+        else
+        {
             std::hint::spin_loop();
         }
     }

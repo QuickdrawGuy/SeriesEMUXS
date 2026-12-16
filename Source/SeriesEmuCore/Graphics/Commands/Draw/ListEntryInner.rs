@@ -363,6 +363,7 @@ impl State {
             unsafe {
                 list.list
                     .DrawInstanced(count, instances, from, first_instance);
+                crate::System::DebugMode::record_draw();
             }
             DRAWN.fetch_add(1, Ordering::Relaxed);
         }
@@ -418,12 +419,21 @@ impl State {
         while mask != 0 {
             let slot = mask.trailing_zeros();
             mask &= mask - 1;
-            let elements: Vec<(u32, u32)> = p
-                .inputs
-                .iter()
-                .filter(|e| e.slot == slot && !e.per_instance)
-                .map(|e| (e.offset, e.format))
-                .collect();
+            let mut inline_elements = [(0u32, 0u32); 8];
+            let mut inline_len = 0usize;
+            let mut overflow_elements: Vec<(u32, u32)> = Vec::new();
+            for e in p.inputs.iter().filter(|e| e.slot == slot && !e.per_instance) {
+                if overflow_elements.is_empty() && inline_len < inline_elements.len() {
+                    inline_elements[inline_len] = (e.offset, e.format);
+                    inline_len += 1;
+                } else {
+                    if overflow_elements.is_empty() {
+                        overflow_elements.reserve(inline_len + 4);
+                        overflow_elements.extend_from_slice(&inline_elements[..inline_len]);
+                    }
+                    overflow_elements.push((e.offset, e.format));
+                }
+            }
             let v = self.vertex[slot as usize];
             let stride = u64::from(v.stride);
             let from = v.address + u64::from(first) * stride;
@@ -470,25 +480,37 @@ impl State {
             let n = rects as usize;
             list.defer_host_read(from as *const u8, n * 3 * stride, move || {
                 let _mapped = crate::Graphics::Watch::title_memory_reading(from, n * 3 * stride);
+                let elements: &[(u32, u32)] = if overflow_elements.is_empty() {
+                    &inline_elements[..inline_len]
+                } else {
+                    &overflow_elements
+                };
                 // SAFETY: scratch memory is owned by the command list.
                 let dst = unsafe { std::slice::from_raw_parts_mut(to as *mut u8, n * 6 * stride) };
                 if system_copy {
-                    let mut src = vec![0u8; n * 3 * stride];
-                    if crate::Graphics::SafeCopy::copy_known(
-                        from as *const u8,
-                        src.as_mut_ptr(),
-                        src.len(),
-                    ) {
-                        crate::Graphics::Primitive::expand_rects(&src, dst, stride, &elements);
-                    } else {
-                        dst.fill(0);
-                        crate::Graphics::Pieces::rects_gone();
+                    thread_local! {
+                        static RECT_SRC_SCRATCH: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
                     }
+                    RECT_SRC_SCRATCH.with_borrow_mut(|src| {
+                        let need = n * 3 * stride;
+                        src.clear();
+                        src.resize(need, 0);
+                        if crate::Graphics::SafeCopy::copy_known(
+                            from as *const u8,
+                            src.as_mut_ptr(),
+                            need,
+                        ) {
+                            crate::Graphics::Primitive::expand_rects(src, dst, stride, elements);
+                        } else {
+                            dst.fill(0);
+                            crate::Graphics::Pieces::rects_gone();
+                        }
+                    });
                     return;
                 }
                 // SAFETY: vertices lie in a validated title buffer.
                 let src = unsafe { std::slice::from_raw_parts(from as *const u8, n * 3 * stride) };
-                crate::Graphics::Primitive::expand_rects(src, dst, stride, &elements);
+                crate::Graphics::Primitive::expand_rects(src, dst, stride, elements);
             });
             let view = D3D12_VERTEX_BUFFER_VIEW {
                 BufferLocation: gpu,

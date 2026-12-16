@@ -14,18 +14,60 @@ const CARD_HEAP_SMALL_VRAM: u64 = 16 << 20;
 const MOST_GROWTH: u64 = 2;
 const GROW_WITHIN_US: u64 = 1_000_000;
 const SHRINK_AFTER_US: u64 = 5_000_000;
-const SMALL_VRAM_THRESHOLD: u64 = 7680 << 20;
+const SMALL_VRAM_THRESHOLD: u64 = 9216 << 20;
 const LOW_AVAIL_RAM: u64 = 6 << 30;
-const SPARE_IDLE: Duration = Duration::from_secs(20);
+const SPARE_IDLE: Duration = Duration::from_secs(5);
+const SPARE_IDLE_6GB: Duration = Duration::from_secs(3);
+const SPARE_IDLE_4GB: Duration = Duration::from_secs(2);
+
+#[inline]
+fn spare_idle_for_host() -> Duration
+{
+    match crate::Graphics::CardMemory::figures()
+    {
+        Some(f) if f.budget > 0 && f.budget <= (4608 << 20) => SPARE_IDLE_4GB,
+        Some(f) if f.budget > 0 && f.budget <= (6656 << 20) => SPARE_IDLE_6GB,
+        _ => SPARE_IDLE,
+    }
+}
 const MOST: u64 = 32 << 20;
 const STEP: u64 = 64 << 10;
+
+#[inline]
+fn max_growth_for_host() -> u64 {
+    let budget = crate::Graphics::CardMemory::figures().map_or(0, |f| f.budget);
+    if budget > 0 && budget <= (4608 << 20) {
+        /*4 GB VRAM tier: keep slabs fixed at 16 MB (no 32 MB doubling) to prevent VRAM jumps.*/
+        return 0;
+    }
+    let small_vram = budget > 0 && budget <= (12 << 30);
+    let small_ram = crate::Graphics::Pipeline::host_memory_status()
+        .is_some_and(|(total, _, _)| total > 0 && total <= (24 << 30));
+    if small_vram || small_ram {
+        1
+    } else {
+        MOST_GROWTH
+    }
+}
+
+#[inline]
+fn is_small_vram_card() -> bool
+{
+    if let Some(f) = crate::Graphics::CardMemory::figures()
+        && f.budget > 0
+    {
+        return f.budget < SMALL_VRAM_THRESHOLD;
+    }
+    /*During early boot before CardMemory::figures() is sampled, check DXGI dedicated VRAM so 8 GB cards don't allocate 128 MB slabs on launch.*/
+    crate::Graphics::Dxgi::primary_gpu_summary()
+        .is_some_and(|(_, dedicated_bytes, _)| dedicated_bytes > 0 && dedicated_bytes < SMALL_VRAM_THRESHOLD)
+}
 
 #[inline]
 fn heap_size_for(kind: Kind, len: u64) -> u64 {
     let base = if kind != Kind::Card {
         PC_HEAP_SMALL_RAM
-    } else if crate::Graphics::CardMemory::figures()
-        .is_some_and(|f| f.budget > 0 && f.budget < SMALL_VRAM_THRESHOLD)
+    } else if is_small_vram_card()
     {
         CARD_HEAP_SMALL_VRAM
     } else {
@@ -41,12 +83,13 @@ fn grown(kind: Kind, base: u64) -> u64 {
     let now = crate::Graphics::Host::now_us().max(1);
     let last = LAST_US[k].swap(now, Ordering::Relaxed);
     let since = now.saturating_sub(last);
+    let max_growth = max_growth_for_host();
     let step = if last == 0 || since >= SHRINK_AFTER_US {
         0
     } else if since < GROW_WITHIN_US {
-        (STEP[k].load(Ordering::Relaxed) + 1).min(MOST_GROWTH)
+        (STEP[k].load(Ordering::Relaxed) + 1).min(max_growth)
     } else {
-        STEP[k].load(Ordering::Relaxed)
+        STEP[k].load(Ordering::Relaxed).min(max_growth)
     };
     STEP[k].store(step, Ordering::Relaxed);
     base << step
@@ -263,6 +306,7 @@ fn make_heap(device: &ID3D12Device, kind: Kind, size: u64) -> Option<ID3D12Heap>
     let made = unsafe { device.CreateHeap(&desc, &mut heap) };
     let heap = made.ok().and(heap)?;
     crate::Graphics::Made::at("heap of placed buffers", size);
+    crate::System::DebugMode::record_heap_alloc(size);
     crate::Graphics::HostMemory::heap_of_pieces(kind.place(), size);
     crate::Graphics::Residency::set_heap(
         device,
@@ -362,6 +406,7 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     };
 
     let mut released: Vec<Heap> = Vec::new();
+    let mut dropped_ready: Option<(ID3D12Heap, u64)> = None;
     {
         let mut pool = pool(kind);
         let mut now: Option<Instant> = None;
@@ -390,19 +435,38 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
             false
         };
 
+        let mut drop_ahead = false;
+        let vram_figs = if kind == Kind::Card as usize {
+            crate::Graphics::CardMemory::figures()
+        } else {
+            None
+        };
+        let vram_critical = vram_figs.is_some_and(|f| {
+            f.budget > 0 && f.used > f.budget.saturating_sub(384 << 20)
+        });
+        let vram_over_target = vram_figs.is_some_and(|f| f.used > f.target());
+        let pc_pressure =
+            kind != Kind::Card as usize && *low_ram.get_or_insert_with(low_physical_ram);
+        /*Keep up to 4 warm spare heaps (2 when over target, 0 only when critically near DXGI budget) so transient RT/upload/staging slabs are reused instead of triggering 16+ CreateHeap calls per frame.*/
+        let max_spares: usize = if vram_critical || pc_pressure {
+            0
+        } else if vram_over_target {
+            2
+        } else {
+            4
+        };
         if became_empty {
-            let other_empty = pool
+            let empty_count = pool
                 .heaps
                 .iter()
-                .enumerate()
-                .any(|(i, slot)| i != heap && slot.as_ref().is_some_and(Heap::empty));
-            let vram_over_target = kind == Kind::Card as usize
-                && crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target());
-            let release_now = other_empty
-                || vram_over_target
-                || (kind != Kind::Card as usize
-                    && *low_ram.get_or_insert_with(low_physical_ram));
-            if release_now && let Some(h) = pool.heaps[heap].take() {
+                .filter(|slot| slot.as_ref().is_some_and(Heap::empty))
+                .count();
+            if vram_critical || pc_pressure {
+                drop_ahead = true;
+            }
+            if empty_count > max_spares
+                && let Some(h) = pool.heaps[heap].take()
+            {
                 released.push(h);
             }
         }
@@ -411,27 +475,37 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
             let now = *now.get_or_insert_with(Instant::now);
             let low_ram = *low_ram.get_or_insert_with(low_physical_ram);
             let pc_under_pressure = kind != Kind::Card as usize && low_ram;
-            let card_over_target = kind == Kind::Card as usize
-                && crate::Graphics::CardMemory::figures().is_some_and(|f| f.used > f.target());
-            let mut spare_kept = pc_under_pressure || card_over_target;
+            if pc_under_pressure || vram_critical {
+                drop_ahead = true;
+            }
+            let sweep_keep = if pc_under_pressure || vram_critical {
+                0usize
+            } else {
+                max_spares
+            };
+            let mut spares_kept = 0usize;
+            let spare_idle = spare_idle_for_host();
             for slot in &mut pool.heaps {
                 let empty = slot.as_ref().is_some_and(Heap::empty);
-                if empty && !spare_kept {
-                    spare_kept = true;
+                if !empty {
                     continue;
                 }
-                let should_release = slot.as_ref().is_some_and(|h| {
-                    h.empty()
-                        && (pc_under_pressure
-                            || card_over_target
-                            || h.empty_since.is_some_and(|t| {
-                                now.saturating_duration_since(t) >= SPARE_IDLE
-                            }))
+                let idle_expired = slot.as_ref().is_some_and(|h| {
+                    h.empty_since
+                        .is_some_and(|t| now.saturating_duration_since(t) >= spare_idle)
                 });
-                if should_release && let Some(h) = slot.take() {
+                if !pc_under_pressure && !vram_critical && spares_kept < sweep_keep && !idle_expired {
+                    spares_kept += 1;
+                    continue;
+                }
+                if let Some(h) = slot.take() {
                     released.push(h);
                 }
             }
+        }
+        drop(pool);
+        if drop_ahead {
+            dropped_ready = ready(kind).take();
         }
     }
 
@@ -440,6 +514,12 @@ fn put_back(kind: usize, heap: usize, mut at: u64, mut len: u64) {
     } else {
         crate::Graphics::HostMemory::Place::Pc
     };
+
+    if let Some((heap, size)) = dropped_ready {
+        crate::Graphics::HostMemory::heap_of_pieces_gone(place, size);
+        COUNT[3].fetch_add(1, Ordering::Relaxed);
+        drop_later(heap);
+    }
 
     for h in released {
         crate::Graphics::HostMemory::heap_of_pieces_gone(place, h.size);

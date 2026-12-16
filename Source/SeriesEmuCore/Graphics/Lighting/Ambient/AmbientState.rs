@@ -4,12 +4,10 @@ pub(in crate::Graphics::Lighting::Ambient) static KEPT: AtomicBool = AtomicBool:
 
 pub(in crate::Graphics::Lighting::Ambient) static GATHERED: AtomicBool = AtomicBool::new(false);
 
-pub(in crate::Graphics::Lighting::Ambient) fn bound_asked() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        None::<OsString>
-            .is_some_and(|v| v == "1")
-    })
+pub(in crate::Graphics::Lighting::Ambient) fn bound_asked() -> bool
+{
+    /*Enable reflection fallback for window glass and translucent surfaces without scene depth in RT-OFF.*/
+    true
 }
 
 pub(crate) struct Views {

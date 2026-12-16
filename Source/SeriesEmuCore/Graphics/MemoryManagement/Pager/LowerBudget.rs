@@ -91,17 +91,30 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn frame_generation_on() -> boo
 pub(in crate::Graphics::MemoryManagement::Pager) const fn auto_budget(
     card: u64,
     frame_gen: bool,
-) -> u64 {
-    const SMALL_CARD: u64 = 10 << 30;
+) -> u64
+{
+    const HIGH_END_CARD: u64 = 10 << 30;
     const EIGHT_GB_CLASS: u64 = 7 << 30;
-    if card == 0 || card >= SMALL_CARD {
+    const SIX_GB_CLASS: u64 = (4 << 30) + (512 << 20);
+    if card == 0 || card >= HIGH_END_CARD
+    {
+        /*High-end 12/16/24+ GB GPUs stay completely unthrottled.*/
         return 0;
     }
-    let (num, den) = match (card >= EIGHT_GB_CLASS, frame_gen) {
-        (true, true) => (2, 5),
-        (true, false) => (12, 25),
-        (false, true) => (1, 4),
-        (false, false) => (1, 3),
+    let (num, den) = if card >= EIGHT_GB_CLASS
+    {
+        /*8 GB tier: ~3.20 GB w/ FG, ~3.84 GB w/o FG (reduces ground/wall mip pop-in while staying safely below DXGI budget).*/
+        if frame_gen { (2, 5) } else { (12, 25) }
+    }
+    else if card >= SIX_GB_CLASS
+    {
+        /*Silent 6 GB tier: ~1.84 GB w/ FG, ~2.05 GB w/o FG.*/
+        if frame_gen { (3, 10) } else { (1, 3) }
+    }
+    else
+    {
+        /*Silent 4 GB tier: ~0.82 GB w/ FG, ~1.02 GB w/o FG so render targets + DWM fit inside a ~3.2 GB DXGI budget.*/
+        if frame_gen { (1, 5) } else { (1, 4) }
     };
     (card / den * num) & !0xFFFF
 }

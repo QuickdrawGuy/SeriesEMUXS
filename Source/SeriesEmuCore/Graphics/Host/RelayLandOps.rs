@@ -473,15 +473,11 @@ impl Host {
     pub(crate) fn tiles_send(&self, unmaps: bool, send: impl FnOnce(&ID3D12CommandQueue)) {
         if unmaps {
             self.graphics_send(crate::Graphics::Queues::SEND_TILES, |_| false);
-            // AMD: tiles leave only after every copy sent before them has finished. A copy
-            // still writing into a tile as it is unmapped is a page fault, and the AMD driver
-            // removes the device for it.
-            if self.is_amd() {
-                self.behind_copies(crate::Graphics::Queues::GRAPHICS);
-            }
         } else {
             self.sends_made.store(true, Ordering::Relaxed);
         }
+        /*GPU-wait for in-flight copy_queue writes before mutating tile mappings on the graphics queue (fixes D3D12 ERROR ID=1047).*/
+        self.behind_copies(crate::Graphics::Queues::GRAPHICS);
         crate::Graphics::SubmitZones::host(|| {
             send(&self.queues[crate::Graphics::Queues::GRAPHICS])
         });
@@ -518,6 +514,32 @@ impl Host {
             ));
         }
         crate::Graphics::Pieces::copies_waited();
+    }
+
+    /*GPU-wait copy_queue behind the latest signalled GRAPHICS and COMPUTE fences before overwriting tiled pieces buffers (eliminates D3D12 ERROR ID=1047).*/
+    #[inline]
+    pub(in crate::Graphics::Host) fn copies_behind_graphics(&self)
+    {
+        for queue in [crate::Graphics::Queues::GRAPHICS, crate::Graphics::Queues::COMPUTE]
+        {
+            let value = self.signalled[queue].load(Ordering::Acquire);
+            if value == 0
+            {
+                continue;
+            }
+            // SAFETY: plain fence query.
+            if unsafe { self.fences[queue].GetCompletedValue() } >= value
+            {
+                continue;
+            }
+            // SAFETY: our copy queue waiting on an already-signalled graphics/compute fence.
+            if let Err(e) = unsafe { self.copy_queue.Wait(&self.fences[queue], value) }
+            {
+                fail(format_args!(
+                    "the copy queue could not be told to wait for queue {queue} ({e})"
+                ));
+            }
+        }
     }
 
     #[inline]

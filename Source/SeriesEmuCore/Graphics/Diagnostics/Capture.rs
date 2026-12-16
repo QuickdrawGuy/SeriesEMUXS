@@ -3,16 +3,26 @@ use std::path::PathBuf;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 
-pub(crate) fn folder() -> Option<&'static PathBuf> {
+pub(crate) fn folder() -> Option<&'static PathBuf>
+{
     static FOLDER: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
     FOLDER
-        .get_or_init(|| None::<std::ffi::OsString>.map(PathBuf::from))
+        .get_or_init(|| {
+            let dir = crate::System::AppPaths::Root().map(|r| r.join("screenshots"))?;
+            let _ = std::fs::create_dir_all(&dir);
+            Some(dir)
+        })
         .as_ref()
 }
 
 static NOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+static PENDING_SHOT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn on_demand(frame: u64) -> bool {
+    if PENDING_SHOT.load(std::sync::atomic::Ordering::Acquire)
+    {
+        return true;
+    }
     static FRAMES: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let frames = *FRAMES.get_or_init(|| {
         Err::<String, std::env::VarError>(std::env::VarError::NotPresent)
@@ -25,19 +35,15 @@ fn on_demand(frame: u64) -> bool {
     now != u64::MAX && frame >= now && frame - now < frames
 }
 
-pub fn key() {
-    if folder().is_none() {
-        tracing::warn!(
-            "capture key: no capture folder; nothing captured"
-        );
+pub fn key()
+{
+    let Some(dir) = folder() else
+    {
+        tracing::warn!("capture key: no capture folder; nothing captured");
         return;
-    }
-    let frame = crate::Graphics::Queue::presented() + 3;
-    NOW.store(frame, std::sync::atomic::Ordering::Relaxed);
-    tracing::debug!(
-        frame,
-        "capture key: this frame is captured with its targets"
-    );
+    };
+    let _ = std::fs::create_dir_all(dir);
+    PENDING_SHOT.store(true, std::sync::atomic::Ordering::Release);
 }
 
 
@@ -112,32 +118,44 @@ pub(crate) fn wanted(n: u64) -> bool {
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world =
         world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(every);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
+    folder().is_some() && (listed(n) || before_world || in_world)
 }
 
-pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
-    save_as(&format!("frame-{n}"), width, height, pitch, bgra, rows);
+pub(crate) fn save(n: u64, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8])
+{
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    save_as(&format!("screenshot_{secs}_f{n}"), width, height, pitch, bgra, rows);
 }
 
-fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8]) {
+fn save_as(name: &str, width: u32, height: u32, pitch: usize, bgra: bool, rows: &[u8])
+{
     let Some(folder) = folder() else { return };
-    let (w, h) = ((width / 2).max(1), (height / 2).max(1));
+    let (w, h) = (width.max(1), height.max(1));
 
     let mut raw = Vec::with_capacity((w as usize * 3 + 1) * h as usize);
-    for y in 0..h as usize {
+    for y in 0..h as usize
+    {
         raw.push(0);
-        let row = &rows[(2 * y).min(height as usize - 1) * pitch..];
-        for x in 0..w as usize {
-            let p = &row[(2 * x).min(width as usize - 1) * 4..][..3];
-            if bgra {
+        let row = &rows[y.min(height as usize - 1) * pitch..];
+        for x in 0..w as usize
+        {
+            let p = &row[x.min(width as usize - 1) * 4..][..3];
+            if bgra
+            {
                 raw.extend([p[2], p[1], p[0]]);
-            } else {
+            }
+            else
+            {
                 raw.extend_from_slice(p);
             }
         }
     }
     let path = folder.join(format!("{name}.png"));
+    let dir = folder.clone();
     let write = move || {
+        let _ = std::fs::create_dir_all(&dir);
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         let mut header = Vec::new();
         header.extend(w.to_be_bytes());
@@ -271,28 +289,56 @@ pub(crate) fn save_read_back(
     buffer: &ID3D12Resource,
     footprint: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
 ) {
+    PENDING_SHOT.store(false, std::sync::atomic::Ordering::Release);
     let f = footprint.Footprint;
-    let bgra = match f.Format {
-        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => false,
-        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => true,
+    enum PixelFmt { Rgba8, Bgra8, R10G10B10A2 }
+    let pix = match f.Format {
+        DXGI_FORMAT_R8G8B8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM_SRGB => PixelFmt::Rgba8,
+        DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_B8G8R8A8_UNORM_SRGB => PixelFmt::Bgra8,
+        DXGI_FORMAT_R10G10B10A2_UNORM => PixelFmt::R10G10B10A2,
         other => {
             tracing::warn!(
                 format = other.0,
-                "capture: picture not saved; not 8-bit colour"
+                "capture: picture not saved; unsupported swapchain format"
             );
             return;
         }
     };
     let mut data = std::ptr::null_mut();
     // SAFETY: the copy finished (every submission is waited for); the
-
     unsafe {
         if buffer.Map(0, None, Some(&mut data)).is_err() {
             return;
         }
         let len = f.RowPitch as usize * f.Height as usize;
         let rows = std::slice::from_raw_parts(data.cast::<u8>(), len);
-        save(frame, f.Width, f.Height, f.RowPitch as usize, bgra, rows);
+        match pix {
+            PixelFmt::Rgba8 => save(frame, f.Width, f.Height, f.RowPitch as usize, false, rows),
+            PixelFmt::Bgra8 => save(frame, f.Width, f.Height, f.RowPitch as usize, true, rows),
+            PixelFmt::R10G10B10A2 => {
+                let w = f.Width as usize;
+                let h = f.Height as usize;
+                let pitch = f.RowPitch as usize;
+                let mut rgba = vec![0u8; w * h * 4];
+                for y in 0..h {
+                    let src = &rows[y * pitch..];
+                    let dst = &mut rgba[y * w * 4..][..w * 4];
+                    for x in 0..w {
+                        let px = u32::from_le_bytes([
+                            src[x * 4],
+                            src[x * 4 + 1],
+                            src[x * 4 + 2],
+                            src[x * 4 + 3],
+                        ]);
+                        dst[x * 4] = ((px & 0x3FF) >> 2) as u8;
+                        dst[x * 4 + 1] = (((px >> 10) & 0x3FF) >> 2) as u8;
+                        dst[x * 4 + 2] = (((px >> 20) & 0x3FF) >> 2) as u8;
+                        dst[x * 4 + 3] = 255;
+                    }
+                }
+                save(frame, f.Width, f.Height, w * 4, false, &rgba);
+            }
+        }
         buffer.Unmap(0, None);
     }
 }

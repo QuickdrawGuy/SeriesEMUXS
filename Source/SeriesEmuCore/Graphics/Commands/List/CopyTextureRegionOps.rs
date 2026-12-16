@@ -371,6 +371,7 @@ pub(crate) fn copy_into_block(
         return false;
     };
     uses(list, resource, COPY_SOURCE);
+    crate::Graphics::Barriers::wait(list, crate::Graphics::Barriers::Wait::CopyBefore);
     // SAFETY: an open list; a live texture and our buffer, which the list
 
     unsafe {
@@ -390,6 +391,7 @@ pub(crate) fn copy_into_block(
         };
         list.list.CopyTextureRegion(&to, 0, 0, 0, &from, None);
     }
+    crate::Graphics::Barriers::wait(list, crate::Graphics::Barriers::Wait::CopyAfter);
     list.keep(buffer);
     true
 }

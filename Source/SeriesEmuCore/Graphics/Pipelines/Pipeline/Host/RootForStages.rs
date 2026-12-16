@@ -216,6 +216,9 @@ pub(in crate::Graphics::Pipelines::Pipeline::Host) fn refuse(reason: &'static st
         seen.push(reason);
         tracing::warn!(?shaders, "host pipeline: none for this pipeline, {reason}");
     }
+    if crate::System::DebugMode::is_enabled() {
+        crate::System::DebugMode::log_pso_failure(&format!("{shaders:?}"), reason);
+    }
     None
 }
 
@@ -422,6 +425,12 @@ pub(in crate::Graphics::Pipelines::Pipeline::Host) fn cached_rect_list_gs(
         Ok(gs) => Some(Arc::<[u8]>::from(gs)),
         Err(e) => {
             tracing::warn!(error = %e, ?shaders, "rectangle geometry stage: not made, the draws fall back");
+            if crate::System::DebugMode::is_enabled() {
+                crate::System::DebugMode::log_pso_failure(
+                    &format!("{shaders:?}"),
+                    &format!("rectangle geometry stage failed: {e}"),
+                );
+            }
             None
         }
     };

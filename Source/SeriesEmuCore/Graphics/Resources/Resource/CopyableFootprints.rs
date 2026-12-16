@@ -406,7 +406,7 @@ pub(crate) struct HostTexture {
 
     pub(in crate::Graphics::Resources::Resource) shape: [u32; 3],
 
-    pub(in crate::Graphics::Resources::Resource) bytes: u64,
+    pub(crate) bytes: u64,
 
     pub(in crate::Graphics::Resources::Resource) flags: u32,
 
@@ -431,6 +431,8 @@ pub(in crate::Graphics::Resources::Resource) struct Layouts {
 pub(crate) type Made = (std::sync::Arc<HostTexture>, Option<std::sync::Arc<Twin>>);
 
 pub(in crate::Graphics::Resources::Resource) struct Hosted {
+    pub(in crate::Graphics::Resources::Resource) fast: std::sync::OnceLock<Made>,
+
     pub(in crate::Graphics::Resources::Resource) made: std::sync::Mutex<Option<Made>>,
 
     pub(in crate::Graphics::Resources::Resource) layout: u32,

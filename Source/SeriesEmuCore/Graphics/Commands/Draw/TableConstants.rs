@@ -529,7 +529,8 @@ pub(in crate::Graphics::Commands::Draw) struct Picks {
     pub(in crate::Graphics::Commands::Draw) slots: crate::Graphics::Host::FastMap<u32, Picked>,
     pub(in crate::Graphics::Commands::Draw) by_entry: std::collections::BTreeSet<(u32, u32)>,
     pub(in crate::Graphics::Commands::Draw) by_watch:
-        crate::Graphics::Host::FastMap<(u64, u64), std::collections::BTreeSet<u32>>,
+        std::collections::BTreeMap<(u64, u64), std::collections::BTreeSet<u32>>,
+    pub(in crate::Graphics::Commands::Draw) max_watch_len: u64,
     pub(in crate::Graphics::Commands::Draw) spans: crate::Graphics::Host::FastMap<usize, Span>,
     pub(in crate::Graphics::Commands::Draw) views: u32,
 }

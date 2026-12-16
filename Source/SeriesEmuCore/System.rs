@@ -1,4 +1,5 @@
 pub mod AppPaths;
+pub mod DebugMode;
 pub mod LaunchOptions;
 pub mod LegacyMigration;
 pub mod Configuration;

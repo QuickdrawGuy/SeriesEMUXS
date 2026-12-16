@@ -107,9 +107,27 @@ pub fn alt_enter(hwnd: *mut std::ffi::c_void, message: u32, wparam: usize, lpara
     }
 
     const ALT: isize = 1 << 29;
-
     const REPEAT: isize = 1 << 30;
     const VK_RETURN: usize = 0x0D;
+    const VK_F11: usize = 0x7A;
+    const VK_F12: usize = 0x7B;
+
+    if message == WM_KEYDOWN
+        && lparam & REPEAT == 0
+        && hwnd as usize == SHOWN_IN.load(Ordering::Acquire)
+    {
+        if wparam == VK_F11
+        {
+            switch_borderless(HWND(hwnd));
+            return true;
+        }
+        if wparam == VK_F12
+        {
+            crate::Graphics::Capture::key();
+            return true;
+        }
+    }
+
     let enter = match message {
         WM_SYSKEYDOWN => wparam == VK_RETURN,
 

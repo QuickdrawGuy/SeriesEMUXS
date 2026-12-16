@@ -315,6 +315,7 @@ pub(crate) fn card_constants_at(
             windows::core::InterfaceRef::from_raw(std::ptr::NonNull::new_unchecked(buffer.as_raw()))
         };
         let host = host()?;
+        self.dirty_mask.fetch_or(DIRTY_SCRATCH, Ordering::Relaxed);
         let mut s = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         let len = len.max(1).next_multiple_of(256);
         if len > SCRATCH_CHUNK {
@@ -348,6 +349,9 @@ pub(crate) fn card_constants_at(
     }
 
     pub(crate) fn scratch_kept(&self) -> u64 {
+        if (self.dirty_mask.load(Ordering::Relaxed) & DIRTY_SCRATCH) == 0 {
+            return 0;
+        }
         let scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         scratch.chunks.iter().map(|c| c.1).sum()
     }

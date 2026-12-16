@@ -108,7 +108,16 @@ pub(in crate::Graphics::Pipelines::ShaderReplace) struct Interface {
     pub(in crate::Graphics::Pipelines::ShaderReplace) samplers: Vec<([u32; 4], bool)>,
 }
 
+/*Retired graphics-stage shader replacements lacking USER_ZERO support.*/
+const RETIRED_REPLACEMENTS: &[(&str, &str)] = &[
+    ("7c649c422f6208e4", "pixel"),
+    ("c3f65a5eb6b8cbb3", "pixel"),
+];
+
 pub(in crate::Graphics::Pipelines::ShaderReplace) fn file(hash: &str, stage: &str) -> Option<&'static File> {
+    if RETIRED_REPLACEMENTS.contains(&(hash, stage)) {
+        return None;
+    }
     let stage = STAGES.iter().find(|s| s.0 == stage)?.0;
     files().get(&(hash.to_owned(), stage))
 }
