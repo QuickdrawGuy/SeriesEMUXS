@@ -53,6 +53,10 @@ enum Command {
         stream_budget: Option<u64>,
         #[arg(long)]
         card_budget: Option<u64>,
+        #[arg(long)]
+        debug_mode: bool,
+        #[arg(long)]
+        gpu_validation: bool,
         #[arg(last = true)]
         title_args: Vec<String>,
     },
@@ -66,6 +70,8 @@ enum Command {
         used: bool,
         #[arg(long)]
         all: bool,
+        #[arg(long)]
+        hw_rt: bool,
     },
 }
 
@@ -103,12 +109,6 @@ fn main() -> Result<()> {
 
     let cli = Cli::parse();
 
-    if matches!(&cli.command, Command::Play { .. }) {
-        if let Some(path) = SeriesEmuCore::System::Logging::BeginSession() {
-            println!("diagnostics    {}", path.display());
-        }
-    }
-
     // The launcher config is the only thing a user changes; read it here.
     #[cfg(windows)]
     let launcherConfig = Launcher::ApplyLauncherConfig();
@@ -121,8 +121,27 @@ fn main() -> Result<()> {
             series_s,
             stream_budget,
             card_budget,
+            debug_mode,
+            gpu_validation,
             title_args,
         } => {
+            if debug_mode {
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::DebugMode,
+                    "1",
+                );
+            }
+            if gpu_validation {
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::DebugMode,
+                    "1",
+                );
+                SeriesEmuCore::System::LaunchOptions::Set(
+                    SeriesEmuCore::System::LaunchOptions::LaunchOption::GpuBasedValidation,
+                    "1",
+                );
+            }
+            SeriesEmuCore::System::DebugMode::init();
             // The game process runs at high priority.
             #[cfg(windows)]
             {
@@ -142,13 +161,6 @@ fn main() -> Result<()> {
             // Stream budget 2816 MB: trims distant off-screen city blocks while
             // rooms and characters stay full-poly.
             let stream_budget = stream_budget.or(Some(2816));
-            tracing::info!(
-                console = match console { Console::SeriesS => "Series S", Console::SeriesX => "Series X" },
-                profile = ?SeriesEmuCore::Title::GraphicsProfiles::Selected(),
-                stream_budget_mb = stream_budget.unwrap_or(0),
-                card_budget_mb = ?card_budget,
-                "session settings and memory budget requests"
-            );
             Session::run(
                 &exe,
                 Unimplemented::Trap,
@@ -166,8 +178,10 @@ fn main() -> Result<()> {
             again,
             used,
             all,
-        } => Warmup::run(jobs, again, used, all),
+            hw_rt,
+        } => Warmup::run(jobs, again, used, all, hw_rt),
     };
 
+    SeriesEmuCore::System::DebugMode::shutdown();
     result
 }
