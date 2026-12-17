@@ -227,9 +227,9 @@ fn test_lanes(lpt: bool) -> Lanes {
         starved: false,
         finished_waiters: 0,
         idle_workers: 0,
-        clock: [0; 3],
+        clock: [0; 4],
         now: 0,
-        lane_now: [0; 3],
+        lane_now: [0; 4],
         lpt,
     }
 }

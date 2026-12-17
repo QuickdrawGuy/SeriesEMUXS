@@ -127,6 +127,11 @@ pub(in crate::Graphics::Host) fn removal_data(&self, runs: &[&HostList]) -> Stri
                         severity = m.Severity.0,
                         "D3D12 debug layer: {text}"
                     );
+                    if crate::System::DebugMode::is_enabled()
+                        && m.Severity.0 <= D3D12_MESSAGE_SEVERITY_WARNING.0
+                    {
+                        crate::System::DebugMode::log_d3d12(m.ID.0, m.Severity.0, text);
+                    }
                     if m.Severity.0 <= D3D12_MESSAGE_SEVERITY_ERROR.0 && first_error.is_none() {
                         first_error = Some(text.to_owned());
                     }

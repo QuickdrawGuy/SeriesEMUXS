@@ -2,7 +2,10 @@ use super::*;
 
 #[test]
 fn parse_wait_budget_handles_opt_in_values() {
-    assert_eq!(parse_wait_budget(None), None);
+    assert_eq!(
+        parse_wait_budget(None),
+        Some(Duration::from_millis(DEFAULT_PIPELINE_WAIT_MS))
+    );
     assert_eq!(parse_wait_budget(Some("")), None);
     assert_eq!(parse_wait_budget(Some("0")), None);
     assert_eq!(parse_wait_budget(Some(" 0 ")), None);

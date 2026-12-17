@@ -1,5 +1,8 @@
 use super::*;
 
+pub(in crate::Graphics::Lighting::RayTracing) const MOST_GROUPS: u32 = 65535;
+pub(in crate::Graphics::Lighting::RayTracing) const HEADER: u64 = 32;
+
 pub(in crate::Graphics::Lighting::RayTracing) fn give_sizes(
     l: &HostList,
     post: Option<&Arc<PostBuild>>,
@@ -9,9 +12,10 @@ pub(in crate::Graphics::Lighting::RayTracing) fn give_sizes(
         usize,
         Option<u32>,
     )],
-) {
-    if let Some(post) = post {
-        // SAFETY: an open list; the buffer was written by this list's builds.
+)
+{
+    if let Some(post) = post
+    {
         unsafe {
             l.list.ResourceBarrier(&[
                 transition(
@@ -24,46 +28,68 @@ pub(in crate::Graphics::Lighting::RayTracing) fn give_sizes(
         }
         l.keep(&post.resource);
     }
-    for (_, k, slot) in descs {
+
+    let mut postGiven = 0u64;
+    let mut postNoCopy = 0u64;
+
+    for (_, k, slot) in descs
+    {
         let job = &jobs[*k];
-        if job.posts.is_empty() {
+        if job.posts.is_empty()
+        {
             continue;
         }
-        let (Some(post), Some(slot)) = (post, slot) else {
-            let why = if job.flags & ALLOW_COMPACTION == 0 {
+        let (Some(post), Some(slot)) = (post, slot) else
+        {
+            let why = if job.flags & ALLOW_COMPACTION == 0
+            {
                 C_POST_UNFLAGGED
-            } else {
+            }
+            else
+            {
                 C_POST_NO_BUFFER
             };
             C[why].fetch_add(job.posts.len() as u64, Ordering::Relaxed);
             continue;
         };
-        for &dest in &job.posts {
-            if crate::Graphics::Pieces::holds(dest, 8) {
-                crate::Graphics::Pieces::refused(crate::Graphics::Pieces::Refused::PostBuild, dest, 8);
+
+        for &dest in &job.posts
+        {
+            if crate::Graphics::Pieces::holds(dest, 8)
+            {
+                crate::Graphics::Pieces::refused(
+                    crate::Graphics::Pieces::Refused::PostBuild,
+                    dest,
+                    8,
+                );
                 continue;
             }
             crate::Graphics::BufferObjects::destination(dest as usize, 8);
 
-            if crate::Graphics::Regions::owned(dest as usize, 8) {
+            if crate::Graphics::Regions::owned(dest as usize, 8)
+            {
                 let from = post.data as usize + 8 * *slot as usize;
-                l.defer_write(dest as *mut u8, crate::Graphics::Queue::Written::Mapped(from), 8);
+                l.defer_write(
+                    dest as *mut u8,
+                    crate::Graphics::Queue::Written::Mapped(from),
+                    8,
+                );
                 SLOTS
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
                     .insert(dest, (post.clone(), from));
                 continue;
             }
+
             let Some(copy) = crate::Graphics::Shadow::find(dest, 8)
                 .filter(|c| c.left(dest) >= 8 && !c.owned() && !c.uploaded())
-            else {
-                C[C_POST_NO_COPY].fetch_add(1, Ordering::Relaxed);
+            else
+            {
+                postNoCopy += 1;
                 continue;
             };
             copy.refresh(l, dest, 8, Ask::sized(Who::RtRange, 8));
             copy.gpu_writes(l, dest, 8);
-            // SAFETY: an open list; both buffers live while the list holds them (the copy is
-
             unsafe {
                 l.list.CopyBufferRegion(
                     &copy.buffer,
@@ -73,28 +99,43 @@ pub(in crate::Graphics::Lighting::RayTracing) fn give_sizes(
                     8,
                 )
             };
-            C[C_POST_GIVEN].fetch_add(1, Ordering::Relaxed);
+            postGiven += 1;
         }
     }
-    // SAFETY: an open list.
-    unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+
+    if postNoCopy > 0
+    {
+        C[C_POST_NO_COPY].fetch_add(postNoCopy, Ordering::Relaxed);
+    }
+    if postGiven > 0
+    {
+        C[C_POST_GIVEN].fetch_add(postGiven, Ordering::Relaxed);
+        unsafe { l.list.ResourceBarrier(&[uav_barrier()]) };
+    }
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) const MOST_GROUPS: u32 = 65535;
+pub(in crate::Graphics::Lighting::RayTracing) static TOP_ASKS: Mutex<BTreeMap<u64, u32>> =
+    Mutex::new(BTreeMap::new());
 
-pub(in crate::Graphics::Lighting::RayTracing) static TOP_ASKS: Mutex<BTreeMap<u64, u32>> = Mutex::new(BTreeMap::new());
-
-pub(in crate::Graphics::Lighting::RayTracing) fn top_asks() -> std::sync::MutexGuard<'static, BTreeMap<u64, u32>> {
+#[inline(always)]
+pub(in crate::Graphics::Lighting::RayTracing) fn top_asks()
+-> std::sync::MutexGuard<'static, BTreeMap<u64, u32>>
+{
     TOP_ASKS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) static ARRAYS: Mutex<BTreeMap<u64, Arc<Range>>> = Mutex::new(BTreeMap::new());
+pub(in crate::Graphics::Lighting::RayTracing) static ARRAYS: Mutex<BTreeMap<u64, Arc<Range>>> =
+    Mutex::new(BTreeMap::new());
 
-pub(in crate::Graphics::Lighting::RayTracing) fn arrays() -> std::sync::MutexGuard<'static, BTreeMap<u64, Arc<Range>>> {
+#[inline(always)]
+pub(in crate::Graphics::Lighting::RayTracing) fn arrays()
+-> std::sync::MutexGuard<'static, BTreeMap<u64, Arc<Range>>>
+{
     ARRAYS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn arrays_end(at: u64, len: u64) {
+pub(in crate::Graphics::Lighting::RayTracing) fn arrays_end(at: u64, len: u64)
+{
     let ended: Vec<Arc<Range>> = {
         let mut a = arrays();
         let names: Vec<u64> = a.range(at..at + len.max(1)).map(|(&n, _)| n).collect();
@@ -103,9 +144,11 @@ pub(in crate::Graphics::Lighting::RayTracing) fn arrays_end(at: u64, len: u64) {
     drop(ended);
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn instance_array(job: &Job) -> Option<Arc<Range>> {
+pub(in crate::Graphics::Lighting::RayTracing) fn instance_array(job: &Job) -> Option<Arc<Range>>
+{
     let len = u64::from(job.count) * 4;
-    if let Some(r) = arrays().get(&job.dest).filter(|r| r.len >= len) {
+    if let Some(r) = arrays().get(&job.dest).filter(|r| r.len >= len)
+    {
         return Some(r.clone());
     }
 
@@ -116,53 +159,83 @@ pub(in crate::Graphics::Lighting::RayTracing) fn instance_array(job: &Job) -> Op
         .max()
         .unwrap_or(0);
     let made = allocate(u64::from(most.max(job.count)) * 4, 0, true);
-    match &made {
-        Some(r) => {
-            if arrays().insert(job.dest, r.clone()).is_some() {
+    match &made
+    {
+        Some(r) =>
+        {
+            if arrays().insert(job.dest, r.clone()).is_some()
+            {
                 POS[X_ARRAYS_MOVED].fetch_add(1, Ordering::Relaxed);
             }
         }
-        None => {
+        None =>
+        {
             map().as_mut().and_then(|m| gone(m, job.dest));
         }
     }
     made
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn write_copies(copies: &Copies, l: &HostList, jobs: &[Job], writes: &[(usize, Arc<Range>)]) {
+pub(in crate::Graphics::Lighting::RayTracing) fn write_copies(
+    copies: &Copies,
+    l: &HostList,
+    jobs: &[Job],
+    writes: &[(usize, Arc<Range>)],
+)
+{
     static RT_COPY_NAME: std::sync::OnceLock<std::sync::Arc<str>> = std::sync::OnceLock::new();
     l.used_pipeline(RT_COPY_NAME.get_or_init(|| std::sync::Arc::from("[layer: position copies]")));
     crate::Graphics::CardZones::own(l, "layer: position copies for the builds");
     copies.triangles.bind(l);
+
     let align = |a: u64| (a & !15, (a & 15) as u32);
-    for (k, range) in writes {
+    let mut totalTriangles = 0u64;
+
+    for (k, range) in writes
+    {
         let job = &jobs[*k];
         let geometries = job.geometries.len() as u32;
         let mut first = 0u32;
-        for (g, d) in job.geometries.iter().enumerate() {
+
+        unsafe {
+            l.list
+                .SetComputeRootUnorderedAccessView(4, copies.gpu + range.at);
+        }
+
+        for (g, d) in job.geometries.iter().enumerate()
+        {
             let triangles = triangles_of(d);
-            // SAFETY: triangle descriptions (`geometry` makes only those).
             let t = unsafe { d.Anonymous.Triangles };
-            let index_size = match t.IndexFormat {
+            let indexSize = match t.IndexFormat
+            {
                 DXGI_FORMAT_R16_UINT => 2,
                 DXGI_FORMAT_R32_UINT => 4,
                 _ => 0,
             };
 
-            let any = if t.VertexBuffer.StartAddress != 0 {
+            let any = if t.VertexBuffer.StartAddress != 0
+            {
                 t.VertexBuffer.StartAddress
-            } else {
+            }
+            else
+            {
                 copies.gpu
             };
             let (vb, vbias) = align(any);
-            let (ib, ibias) = align(if index_size != 0 && t.IndexBuffer != 0 {
+            let (ib, ibias) = align(if indexSize != 0 && t.IndexBuffer != 0
+            {
                 t.IndexBuffer
-            } else {
+            }
+            else
+            {
                 any
             });
-            let (tf, tbias) = align(if t.Transform3x4 != 0 {
+            let (tf, tbias) = align(if t.Transform3x4 != 0
+            {
                 t.Transform3x4
-            } else {
+            }
+            else
+            {
                 any
             });
             let groups = triangles.div_ceil(64).clamp(1, MOST_GROUPS);
@@ -175,7 +248,7 @@ pub(in crate::Graphics::Lighting::RayTracing) fn write_copies(copies: &Copies, l
                 t.VertexBuffer.StrideInBytes as u32,
                 t.VertexCount,
                 vbias,
-                index_size,
+                indexSize,
                 ibias,
                 u32::from(t.Transform3x4 != 0),
                 tbias,
@@ -184,7 +257,6 @@ pub(in crate::Graphics::Lighting::RayTracing) fn write_copies(copies: &Copies, l
                 0,
                 0,
             ];
-            // SAFETY: an open list; the inputs live while the list holds them (their copies, the
 
             unsafe {
                 l.list.SetComputeRoot32BitConstants(
@@ -196,19 +268,24 @@ pub(in crate::Graphics::Lighting::RayTracing) fn write_copies(copies: &Copies, l
                 l.list.SetComputeRootShaderResourceView(1, vb);
                 l.list.SetComputeRootShaderResourceView(2, ib);
                 l.list.SetComputeRootShaderResourceView(3, tf);
-                l.list
-                    .SetComputeRootUnorderedAccessView(4, copies.gpu + range.at);
                 l.list.Dispatch(groups, 1, 1);
             }
             first += triangles;
         }
         l.hold(Box::new(range.clone()));
-        POS[X_WRITTEN].fetch_add(1, Ordering::Relaxed);
-        POS[X_TRIANGLES].fetch_add(u64::from(first), Ordering::Relaxed);
+        totalTriangles += u64::from(first);
+    }
+
+    if !writes.is_empty()
+    {
+        POS[X_WRITTEN].fetch_add(writes.len() as u64, Ordering::Relaxed);
+        POS[X_TRIANGLES].fetch_add(totalTriangles, Ordering::Relaxed);
     }
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn uav_barrier() -> D3D12_RESOURCE_BARRIER {
+#[inline(always)]
+pub(in crate::Graphics::Lighting::RayTracing) fn uav_barrier() -> D3D12_RESOURCE_BARRIER
+{
     D3D12_RESOURCE_BARRIER {
         Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
         Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
@@ -220,14 +297,17 @@ pub(in crate::Graphics::Lighting::RayTracing) fn uav_barrier() -> D3D12_RESOURCE
     }
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) struct Pass {
+pub(in crate::Graphics::Lighting::RayTracing) struct Pass
+{
     pub(in crate::Graphics::Lighting::RayTracing) root: ID3D12RootSignature,
     pub(in crate::Graphics::Lighting::RayTracing) pso: ID3D12PipelineState,
 }
 
-impl Pass {
-    pub(in crate::Graphics::Lighting::RayTracing) fn bind(&self, l: &HostList) {
-        // SAFETY: an open list; the objects live as long as the process.
+impl Pass
+{
+    #[inline(always)]
+    pub(in crate::Graphics::Lighting::RayTracing) fn bind(&self, l: &HostList)
+    {
         unsafe {
             l.list.SetComputeRootSignature(&self.root);
             l.list.SetPipelineState(&self.pso);
@@ -235,13 +315,20 @@ impl Pass {
     }
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) struct RootShape {
+pub(in crate::Graphics::Lighting::RayTracing) struct RootShape
+{
     pub(in crate::Graphics::Lighting::RayTracing) constants: u32,
     pub(in crate::Graphics::Lighting::RayTracing) srvs: u32,
     pub(in crate::Graphics::Lighting::RayTracing) uavs: u32,
 }
 
 pub(in crate::Graphics::Lighting::RayTracing) const DECODE_ROOT: RootShape = RootShape {
+    constants: 5,
+    srvs: 1,
+    uavs: 1,
+};
+
+pub(in crate::Graphics::Lighting::RayTracing) const POSITIONS_ROOT: RootShape = RootShape {
     constants: 4,
     srvs: 1,
     uavs: 1,
@@ -265,10 +352,17 @@ pub(in crate::Graphics::Lighting::RayTracing) const COPY_ROOT: RootShape = RootS
     uavs: 1,
 };
 
-pub(in crate::Graphics::Lighting::RayTracing) fn pass(device: &ID3D12Device, what: &str, source: &str, shape: &RootShape) -> Option<Pass> {
+pub(in crate::Graphics::Lighting::RayTracing) fn pass(
+    device: &ID3D12Device,
+    what: &str,
+    source: &str,
+    shape: &RootShape,
+) -> Option<Pass>
+{
+    const D3DCOMPILE_OPTIMIZATION_LEVEL3: u32 = 1 << 15;
     let mut code: Option<ID3DBlob> = None;
     let mut errors: Option<ID3DBlob> = None;
-    // SAFETY: the source and names live through the call; out pointers ours.
+
     let compiled = unsafe {
         D3DCompile(
             source.as_ptr().cast(),
@@ -278,15 +372,15 @@ pub(in crate::Graphics::Lighting::RayTracing) fn pass(device: &ID3D12Device, wha
             None,
             s!("main"),
             s!("cs_5_1"),
-            0,
+            D3DCOMPILE_OPTIMIZATION_LEVEL3,
             0,
             &mut code,
             Some(&mut errors),
         )
     };
-    if compiled.is_err() {
+    if compiled.is_err()
+    {
         let text = errors.map(|e| {
-            // SAFETY: the blob's own bytes.
             let b = unsafe {
                 std::slice::from_raw_parts(e.GetBufferPointer().cast::<u8>(), e.GetBufferSize())
             };
@@ -299,18 +393,21 @@ pub(in crate::Graphics::Lighting::RayTracing) fn pass(device: &ID3D12Device, wha
         );
         return None;
     }
+
     let code = code?;
-    let mut params = vec![crate::Graphics::Host::root_param_constants(0, shape.constants)];
-    params.extend(
-        (0..shape.srvs)
-            .map(|r| crate::Graphics::Host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, r)),
-    );
-    params.extend(
-        (0..shape.uavs)
-            .map(|r| crate::Graphics::Host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, r)),
-    );
+    let mut params = Vec::with_capacity(1 + (shape.srvs + shape.uavs) as usize);
+    params.push(crate::Graphics::Host::root_param_constants(
+        0,
+        shape.constants,
+    ));
+    params.extend((0..shape.srvs).map(|r| {
+        crate::Graphics::Host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_SRV, r)
+    }));
+    params.extend((0..shape.uavs).map(|r| {
+        crate::Graphics::Host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, r)
+    }));
+
     let root = crate::Graphics::Host::root_signature_from_params(device, &params).ok()?;
-    // SAFETY: the blob's own bytes; the root signature outlives the call.
     let pso = unsafe {
         let bytes =
             std::slice::from_raw_parts(code.GetBufferPointer().cast::<u8>(), code.GetBufferSize());
@@ -323,21 +420,25 @@ pub(in crate::Graphics::Lighting::RayTracing) fn pass(device: &ID3D12Device, wha
             ..Default::default()
         })
     };
-    match pso {
+    match pso
+    {
         Ok(pso) => Some(Pass { root, pso }),
-        Err(e) => {
+        Err(e) =>
+        {
             tracing::warn!(what, error = %e, "host ray tracing: a pass of ours has no pipeline");
             None
         }
     }
 }
 
-pub(in crate::Graphics::Lighting::RayTracing) fn decoded_indices(triangles: u32) -> u64 {
-    (u64::from(triangles.div_ceil(2)) * 12).next_multiple_of(256)
+#[inline(always)]
+pub(in crate::Graphics::Lighting::RayTracing) const fn decoded_indices(triangles: u32) -> u64
+{
+    (triangles.div_ceil(2) as u64 * 12).next_multiple_of(256)
 }
 
 pub(in crate::Graphics::Lighting::RayTracing) const DECODE: &str = r"
-cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint unused; };
+cbuffer C : register(b0) { uint triangles; uint swap; uint bias; uint vertex_count; uint ib_bytes; };
 ByteAddressBuffer ib : register(t0);
 RWByteAddressBuffer outb : register(u0);
 uint u16at(uint o) {
@@ -345,32 +446,40 @@ uint u16at(uint o) {
     uint w = ib.Load(a & ~3u);
     return (w >> ((a & 2u) * 8u)) & 0xFFFFu;
 }
-uint3 corners(uint t, uint first, uint words) {
-    if (t >= triangles || t >= words) return uint3(0u, 0u, 0u);
-    uint tri = ib.Load(bias + first + 4u * t);
-    uint2 rec = ib.Load2(bias + 12u + 16u * (tri >> 21));
+uint3 corners(uint t, uint blocks, uint first, uint words) {
+    if (t >= triangles || t >= words || vertex_count == 0u) return uint3(0u, 0u, 0u);
+    uint tri_off = first + 4u * t;
+    if (tri_off + 4u > ib_bytes) return uint3(0u, 0u, 0u);
+    uint tri = ib.Load(bias + tri_off);
+    uint block_id = tri >> 21;
+    if (block_id >= blocks) return uint3(0u, 0u, 0u);
+    uint2 rec = ib.Load2(bias + 12u + 16u * block_id);
     uint base = (((rec.x >> 14) & 1u) << 16) | (rec.y & 0xFFFFu);
     uint at = first + 4u * words;
     uint c0 = tri & 0x7Fu;
     uint c1 = (tri >> 7) & 0x7Fu;
     uint c2 = (tri >> 14) & 0x7Fu;
     if (swap != 0u) { uint c = c0; c0 = c2; c2 = c; }
-    return uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
+    uint max_idx = base + max(c0, max(c1, c2));
+    if (at + 2u * max_idx + 2u > ib_bytes) return uint3(0u, 0u, 0u);
+    uint3 v = uint3(u16at(at + 2u * (base + c0)), u16at(at + 2u * (base + c1)), u16at(at + 2u * (base + c2)));
+    if (v.x >= vertex_count || v.y >= vertex_count || v.z >= vertex_count) return uint3(0u, 0u, 0u);
+    return v;
 }
 [numthreads(64, 1, 1)]
 void main(uint3 id : SV_DispatchThreadID) {
     uint p = id.x;
     if (2u * p >= triangles) return;
+    if (ib_bytes < 12u) { outb.Store3(12u * p, uint3(0u, 0u, 0u)); return; }
     uint blocks = ib.Load(bias) & 0x1FFFFu;
     uint words = ib.Load(bias + 4u);
     uint first = 12u + 16u * blocks;
-    uint3 a = corners(2u * p, first, words);
-    uint3 b = corners(2u * p + 1u, first, words);
+    if (first > ib_bytes) { outb.Store3(12u * p, uint3(0u, 0u, 0u)); return; }
+    uint3 a = corners(2u * p, blocks, first, words);
+    uint3 b = corners(2u * p + 1u, blocks, first, words);
     outb.Store3(12u * p, uint3(a.x | (a.y << 16), a.z | (b.x << 16), b.y | (b.z << 16)));
 }
 ";
-
-pub(in crate::Graphics::Lighting::RayTracing) const HEADER: u64 = 32;
 
 pub(in crate::Graphics::Lighting::RayTracing) const POSITIONS: &str = r"
 cbuffer C : register(b0) { uint vertices; uint stride; uint bias; uint unused; };
@@ -409,7 +518,6 @@ void main(uint3 id : SV_DispatchThreadID) {
     uint4 d1 = src.Load4(at + 16u);
     uint4 d2 = src.Load4(at + 32u);
     uint4 d3 = src.Load4(at + 48u);
-    // Of the flags byte only the four D3D12 instance flags: app can hold 0xC0.
     d3.y &= 0x0FFFFFFFu;
     uint2 blas = d3.zw;
     uint copy = 4294967295u;

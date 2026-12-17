@@ -1,7 +1,13 @@
 #![allow(dead_code)]
 
-use crate::ShaderIr::Dxbc::Container;
+use std::cell::Cell;
+
+use crate::ShaderIr::Dxbc::{Container, FourCC};
 use crate::ShaderIr::IrCore::Reg;
+use crate::ShaderIr::{ResourceType, RootType, UsedResource};
+
+#[path = "ByHashTables.rs"]
+mod Tables;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rule {
@@ -12,20 +18,20 @@ pub enum Rule {
     ConsoleBranches,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Unread {
     pub join: usize,
     pub from: usize,
     pub regs: &'static [Reg],
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Rules {
     pub swizzle_exec: bool,
     pub unread: &'static [Unread],
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Lowering {
     pub alike: bool,
     pub batch: bool,
@@ -35,62 +41,198 @@ pub struct Lowering {
     pub halves: bool,
     pub ordered_views: bool,
     pub own_barriers: Option<u32>,
+    pub bounded_scalar_reads: bool,
 }
 
-pub struct Guard;
+pub struct RulesGuard(Rules);
+impl Drop for RulesGuard {
+    fn drop(&mut self) {
+        ACTIVE_RULES.set(self.0);
+    }
+}
 
+pub struct HashGuard(u64);
+impl Drop for HashGuard {
+    fn drop(&mut self) {
+        ACTIVE_HASH.set(self.0);
+    }
+}
+
+pub struct LoweringGuard(Lowering);
+impl Drop for LoweringGuard {
+    fn drop(&mut self) {
+        ACTIVE_LOWERING.set(self.0);
+    }
+}
+
+thread_local! {
+    static ACTIVE_RULES: Cell<Rules> = const {
+        Cell::new(Rules {
+            swizzle_exec: false,
+            unread: &[],
+        })
+    };
+    static ACTIVE_HASH: Cell<u64> = const { Cell::new(0) };
+    static ACTIVE_LOWERING: Cell<Lowering> = const {
+        Cell::new(Lowering {
+            alike: false,
+            batch: false,
+            chosen_samplers: false,
+            counted: false,
+            exchanged_adds: false,
+            halves: false,
+            ordered_views: false,
+            own_barriers: None,
+            bounded_scalar_reads: false,
+        })
+    };
+}
+
+/*Container BLAKE3 prefix (first 8 bytes big-endian), matching shader cache and bundle IDs.*/
+#[inline]
 pub fn hash(c: &Container<'_>) -> u64 {
-    let d = c.digest;
-    u64::from_le_bytes([d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]])
+    let h = blake3::hash(c.raw);
+    u64::from_be_bytes(h.as_bytes()[..8].try_into().expect("8 bytes"))
 }
 
-pub fn rules(_c: &Container<'_>) -> Rules {
-    Rules::default()
+/*DXIL-part BLAKE3 prefix for container-independent code-level rules.*/
+#[inline]
+fn dxil_key(c: &Container<'_>) -> Option<u64> {
+    let part = c.part(FourCC::DXIL)?.data;
+    let h = blake3::hash(part);
+    Some(u64::from_be_bytes(h.as_bytes()[..8].try_into().expect("8 bytes")))
 }
 
-pub fn rule(_c: &Container<'_>) -> Option<Rule> {
-    None
-}
-
-pub fn lowering(_c: &Container<'_>) -> Lowering {
-    Lowering::default()
-}
-
-pub fn stripped_gone(_c: &Container<'_>) -> bool {
-    false
-}
-
-pub fn idle_lds_reads(_c: &Container<'_>) -> bool {
-    false
-}
-
-pub fn enter(_rules: Rules) -> Guard {
-    Guard
+pub fn rules(c: &Container<'_>) -> Rules {
+    let Some(key) = dxil_key(c) else {
+        return Rules::default();
+    };
+    Tables::RULES_TABLE
+        .iter()
+        .find(|row| row.0 == key)
+        .map_or_else(Rules::default, |row| row.1)
 }
 
 #[inline]
-pub fn enter_hash(_hash: u64) -> Guard {
-    Guard
+pub fn rule(c: &Container<'_>) -> Option<Rule> {
+    rule_of(hash(c))
 }
 
-#[inline(always)]
-pub fn enter_lowering(_lowering: Lowering) -> Guard {
-    Guard
+#[inline]
+fn rule_of(h: u64) -> Option<Rule> {
+    Tables::WHOLE_RULES.iter().find(|e| e.0 == h).map(|e| e.1)
+}
+
+#[inline]
+pub fn lowering(c: &Container<'_>) -> Lowering {
+    lowering_of(hash(c))
+}
+
+#[inline]
+fn lowering_of(h: u64) -> Lowering {
+    Lowering {
+        alike: Tables::ALIKE_PROGRAMS.contains(&h),
+        batch: false,
+        chosen_samplers: false,
+        counted: false,
+        exchanged_adds: false,
+        halves: false,
+        ordered_views: Tables::ORDERED_VIEWS.contains(&h),
+        own_barriers: Tables::OWN_BARRIERS.iter().find(|e| e.0 == h).map(|e| e.1),
+        bounded_scalar_reads: Tables::BOUNDED_SCALAR_READS.contains(&h),
+    }
+}
+
+#[inline]
+pub fn stripped_gone(c: &Container<'_>) -> bool {
+    Tables::STRIPPED_GONE.contains(&hash(c))
+}
+
+#[inline]
+pub fn loops_open(c: &Container<'_>) -> bool {
+    Tables::LOOPS_OPEN.contains(&hash(c))
+}
+
+#[inline]
+pub fn idle_lds_reads(c: &Container<'_>) -> bool {
+    Tables::IDLE_LDS_READS.contains(&hash(c))
+}
+
+#[inline]
+pub fn enter(rules: Rules) -> RulesGuard {
+    RulesGuard(ACTIVE_RULES.replace(rules))
+}
+
+#[inline]
+pub fn enter_hash(hash: u64) -> HashGuard {
+    HashGuard(ACTIVE_HASH.replace(hash))
+}
+
+#[inline]
+pub fn enter_lowering(lowering: Lowering) -> LoweringGuard {
+    LoweringGuard(ACTIVE_LOWERING.replace(lowering))
 }
 
 #[inline(always)]
 pub fn current() -> Rules {
-    Rules::default()
+    ACTIVE_RULES.get()
 }
 
 #[inline(always)]
 pub fn current_hash() -> u64 {
-    0
+    ACTIVE_HASH.get()
 }
 
 #[inline(always)]
 pub fn current_lowering() -> Lowering {
-    Lowering::default()
+    ACTIVE_LOWERING.get()
+}
+
+/*Water temporal resolve fallback ray-ID guard helpers.*/
+pub const WATER_REJECT_BIT: u32 = 1 << 29;
+
+#[inline]
+pub fn water_ray_load(h: u64, place: Option<(u8, u32)>) -> bool {
+    h == Tables::WATER_RESOLVE_HASH && place == Some(Tables::WATER_RAY_ID_SLOT)
+}
+
+#[inline]
+pub fn water_fallback_load(h: u64, offset: usize) -> bool {
+    h == Tables::WATER_RESOLVE_HASH && Tables::WATER_FALLBACK_OFFSETS.contains(&offset)
+}
+
+#[inline]
+pub fn water_ray_view(
+    radiance: Option<(u8, u32)>,
+    user_data: u8,
+    used: &[UsedResource],
+) -> Option<(u8, u32)> {
+    (radiance == Some(Tables::WATER_RADIANCE_SLOT)
+        && used.iter().any(|u| {
+            u.root == RootType::Table
+                && u.kind == ResourceType::Srv
+                && u.user_data == user_data
+                && (u.slot, u.table_offset_dwords) == Tables::WATER_RAY_ID_SLOT
+                && u.dwords == 8
+        }))
+    .then_some(Tables::WATER_RAY_ID_SLOT)
+}
+
+/*LDS allocation override in bytes for code patches that widen group shared memory.*/
+#[inline]
+fn lds_override(len: usize, fnv: u64) -> Option<u32> {
+    Tables::LDS_BYTES
+        .iter()
+        .find(|e| e.0 == len && e.1 == fnv)
+        .map(|e| e.2)
+}
+
+#[inline]
+pub fn lds_bytes(code: &[u8], cs: &crate::ShaderIr::Native::ComputeIo) -> u32 {
+    if !Tables::LDS_BYTES.iter().any(|e| e.0 == code.len()) {
+        return cs.lds_bytes();
+    }
+    lds_override(code.len(), code_key(code)).unwrap_or_else(|| cs.lds_bytes())
 }
 
 const S_NOP: u32 = 0xBF80_0000;
@@ -107,12 +249,11 @@ struct Code {
 const DEFRAG_SCAN: &[u32] = include!("ByHashDefragScan.rs");
 const CODE: &[Code] = include!("ByHashCode.rs");
 
-/// Length-indexed view over `CODE` so non-matching shaders skip FNV-1a hashing completely.
+/*Length-indexed view over CODE so non-matching shaders skip FNV-1a hashing.*/
 struct CodeIndex {
     min_len: usize,
     max_len: usize,
     any_every_host: bool,
-    /// `(rule.len, original_index)` sorted lexicographically to preserve `CODE` order.
     by_len: Box<[(usize, usize)]>,
 }
 
@@ -227,82 +368,137 @@ pub fn code_key(bytes: &[u8]) -> u64 {
     hash
 }
 
-/// Console hashes of wave-cooperative programs translated in lane pairs first.
-const LANE_PAIR_PROGRAMS: &str = "ceb5eb68cd99cb07";
-
-/// Precomputed 64-bit hashes of [`LANE_PAIR_PROGRAMS`] in both byte orders.
-const LANE_PAIR_HASHES: [u64; 2] = [0xceb5_eb68_cd99_cb07, 0x07cb_99cd_68eb_b5ce];
+const LANE_PAIR_HASH: u64 = 0xceb5_eb68_cd99_cb07;
 
 #[inline]
 pub fn want_lane_pairs(c: &Container<'_>) -> bool {
     let h = hash(c);
-    h == LANE_PAIR_HASHES[0] || h == LANE_PAIR_HASHES[1]
+    h == LANE_PAIR_HASH || rule_of(h) == Some(Rule::LanePairs)
 }
 
-/// Cached BLAKE3 digest for the lane-pair list, matching the historical cache-key format.
-#[inline]
-fn lane_pairs_digest() -> [u8; 32] {
-    static DIGEST: std::sync::OnceLock<[u8; 32]> = std::sync::OnceLock::new();
-    *DIGEST.get_or_init(|| {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(b"semu-lane-pairs-asked-v1\0");
-        for word in
-            LANE_PAIR_PROGRAMS.split(|ch: char| ch == ',' || ch == ';' || ch.is_whitespace())
-        {
-            hasher.update(word.as_bytes());
-            hasher.update(b"\0");
-        }
-        *hasher.finalize().as_bytes()
-    })
-}
-
+/*Canonical digest of every active per-hash rule for shader cache keying.*/
 pub fn rules_for(container: &[u8]) -> [u8; 32] {
     let Ok(parsed) = Container::parse(container) else {
         return [0u8; 32];
     };
 
+    let h = hash(&parsed);
     let wave32 = super::host_uses_wave32();
     let index = code_index();
-    if index.has_rules(wave32)
-        && let Some(dxil) = parsed.part(crate::ShaderIr::Dxbc::FourCC::DXIL)
+    let mut hasher = blake3::Hasher::new();
+    let mut any = false;
+
+    if let Some(dxil) = parsed.part(FourCC::DXIL)
         && let Ok(progs) = crate::ShaderIr::native_programs(dxil.data)
     {
-        let mut hasher: Option<blake3::Hasher> = None;
         for native in &progs {
-            let Some((bucket, fnv)) = index.match_code(&native.code, wave32) else {
-                continue;
-            };
-            for &(_, idx) in bucket {
-                let rule = &CODE[idx];
-                if (rule.every_host || wave32) && rule.fnv == fnv {
-                    let h = hasher.get_or_insert_with(|| {
-                        let mut h = blake3::Hasher::new();
-                        h.update(b"semu-by-hash-code-v1\0");
-                        h
-                    });
-                    let mut bounds = [0u8; 16];
-                    bounds[..8].copy_from_slice(&(rule.from as u64).to_le_bytes());
-                    bounds[8..].copy_from_slice(&(rule.to as u64).to_le_bytes());
-                    h.update(&bounds);
-
-                    let mut word_buf = [0u8; 64];
-                    for chunk in rule.words.chunks(16) {
-                        for (dst, &w) in word_buf.chunks_exact_mut(4).zip(chunk) {
-                            dst.copy_from_slice(&w.to_le_bytes());
+            let len = native.code.len();
+            let mut cached_fnv: Option<u64> = None;
+            if index.has_rules(wave32)
+                && let Some((bucket, fnv)) = index.match_code(&native.code, wave32)
+            {
+                cached_fnv = Some(fnv);
+                for &(_, idx) in bucket {
+                    let rule = &CODE[idx];
+                    if (rule.every_host || wave32) && rule.fnv == fnv {
+                        hasher.update(&1u64.to_le_bytes());
+                        hasher.update(&(rule.len as u64).to_le_bytes());
+                        hasher.update(&rule.fnv.to_le_bytes());
+                        hasher.update(&(rule.from as u64).to_le_bytes());
+                        hasher.update(&(rule.to as u64).to_le_bytes());
+                        for &w in rule.words {
+                            hasher.update(&w.to_le_bytes());
                         }
-                        h.update(&word_buf[..chunk.len() * 4]);
+                        hasher.update(&[u8::from(rule.every_host)]);
+                        any = true;
                     }
                 }
             }
-        }
-        if let Some(h) = hasher {
-            return *h.finalize().as_bytes();
+            if Tables::LDS_BYTES.iter().any(|e| e.0 == len) {
+                let fnv = cached_fnv.unwrap_or_else(|| code_key(&native.code));
+                if let Some(bytes) = lds_override(len, fnv) {
+                    hasher.update(&10u64.to_le_bytes());
+                    hasher.update(&bytes.to_le_bytes());
+                    any = true;
+                }
+            }
         }
     }
 
-    if want_lane_pairs(&parsed) {
-        return lane_pairs_digest();
+    let r = rules(&parsed);
+    if r != Rules::default() {
+        hasher.update(&2u64.to_le_bytes());
+        hasher.update(&[u8::from(r.swizzle_exec)]);
+        hasher.update(&(r.unread.len() as u64).to_le_bytes());
+        for u in r.unread {
+            hasher.update(&(u.join as u64).to_le_bytes());
+            hasher.update(&(u.from as u64).to_le_bytes());
+            for &reg in u.regs {
+                match reg {
+                    Reg::S(n) => hasher.update(&[0, n]),
+                    Reg::Scc => hasher.update(&[1, 0]),
+                    Reg::V(n) => hasher.update(&[2, n]),
+                };
+            }
+        }
+        any = true;
     }
 
-    [0u8; 32]
+    if let Some(rule) = rule_of(h) {
+        hasher.update(&3u64.to_le_bytes());
+        let tag: u8 = match rule {
+            Rule::WaveWide => 0,
+            Rule::LanePairs => 1,
+            Rule::ConsoleBranches => 2,
+            Rule::WaveWideMade => 3,
+            Rule::LocalWaves => 4,
+        };
+        hasher.update(&[tag]);
+        any = true;
+    }
+
+    let l = lowering_of(h);
+    if l != Lowering::default() {
+        hasher.update(&4u64.to_le_bytes());
+        hasher.update(&[
+            u8::from(l.alike),
+            u8::from(l.ordered_views),
+            u8::from(l.bounded_scalar_reads),
+        ]);
+        if let Some(dwords) = l.own_barriers {
+            hasher.update(&[1]);
+            hasher.update(&dwords.to_le_bytes());
+        } else {
+            hasher.update(&[0]);
+        }
+        any = true;
+    }
+
+    if Tables::IDLE_LDS_READS.contains(&h) {
+        hasher.update(&5u64.to_le_bytes());
+        any = true;
+    }
+    if Tables::STRIPPED_GONE.contains(&h) {
+        hasher.update(&6u64.to_le_bytes());
+        any = true;
+    }
+    if Tables::LOOPS_OPEN.contains(&h) {
+        hasher.update(&7u64.to_le_bytes());
+        any = true;
+    }
+    if h == Tables::WATER_RESOLVE_HASH {
+        hasher.update(&11u64.to_le_bytes());
+        hasher.update(&WATER_REJECT_BIT.to_le_bytes());
+        any = true;
+    }
+    if h == LANE_PAIR_HASH {
+        hasher.update(&12u64.to_le_bytes());
+        any = true;
+    }
+
+    if any {
+        *hasher.finalize().as_bytes()
+    } else {
+        [0u8; 32]
+    }
 }

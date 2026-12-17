@@ -244,20 +244,31 @@ impl HostHeap {
         self.keep(index, None);
     }
 
-    pub(crate) fn buffer_slots(&self) -> Vec<u32> {
+    pub(crate) fn buffer_slots_into(&self, out: &mut Vec<u32>) {
         let buffers = self.buffers.lock().unwrap_or_else(|e| e.into_inner());
-        buffers.iter().copied().collect()
+        out.extend(buffers.iter().copied());
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn buffer_slots(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        self.buffer_slots_into(&mut out);
+        out
+    }
+
+    pub(crate) fn buffer_changes_into(&self, out: &mut Vec<u32>) {
+        let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
+        if changed.is_empty() {
+            return;
+        }
+        out.extend(changed.drain());
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn buffer_changes(&self) -> Vec<u32> {
-        let drained = {
-            let mut changed = self.changed.lock().unwrap_or_else(|e| e.into_inner());
-            if changed.is_empty() {
-                return Vec::new();
-            }
-            std::mem::take(&mut *changed)
-        };
-        drained.into_iter().collect()
+        let mut out = Vec::new();
+        self.buffer_changes_into(&mut out);
+        out
     }
 
     #[inline]

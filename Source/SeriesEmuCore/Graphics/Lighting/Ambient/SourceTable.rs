@@ -53,7 +53,12 @@ void keep(uint3 at : SV_DispatchThreadID) {
         float4 share = cells[SHARES + (at.y * CX + at.x) * 25 + y * 5 + x];
         sum += once > 0.0 && share.y > 0.0 ? c * saturate(share.x) : c;
     }
-    cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
+    float4 prev = cells[at.y * CX + at.x];
+    float3 cur = sum / 25.0;
+    float3 smoothed = (prev.a > 0.0 && !any(isnan(prev.rgb)) && !any(isinf(prev.rgb)))
+        ? lerp(prev.rgb, cur, 0.15)
+        : cur;
+    cells[at.y * CX + at.x] = float4(smoothed, 1.0);
 }
 [RootSignature(RS)]
 [numthreads(1, 1, 1)]
@@ -190,11 +195,19 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
 #ifdef AMBIENT_GUARD
     float4 room = cells[CELLS];
     if (room.a == 0.0) return;
-    uint2 q = min(uint2((float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY)), uint2(PX - 1, PY - 1));
-    uint at0 = (q.y * PX + q.x) * 3;
     float3 seen_there = room.rgb;
     if (points[POINTS_READY].x > 0.0) {
-        seen_there = float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+        /*Bilinearly filter the 160x90 probe grid so window volumetric caps never snap/flicker during camera motion.*/
+        float2 g = (float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        seen_there = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float2 b = float2(k & 1 ? f.x : 1.0 - f.x, k >> 1 ? f.y : 1.0 - f.y);
+            uint at0 = (q.y * PX + q.x) * 3;
+            seen_there += (b.x * b.y) * float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+        }
     }
     float far = float(at.z) / float(d);
 #ifdef AMBIENT_AIR_ROOM
@@ -217,10 +230,36 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
     float cap = air * lerp(dot(cells[CELLS].rgb, LUMA), dot(seen_there, LUMA), far);
 #endif
 #endif
+    /*Keep a safe minimum cap floor (0.35) so dark night scenes (police siren / neon lights) never get crushed to near-zero.*/
+    cap = max(cap, 0.35);
+    /*Sanitize RGB inscattering without touching .a extinction in 3D volumetric froxels; fill NaN/Inf from valid XY neighbor froxels instead of 0.0 black holes.*/
     float3 c = scattered[at];
-    if (any(isnan(c)) || any(isinf(c))) { scattered[at] = 0.0; return; }
-    float has = dot(max(c, 0.0), LUMA);
-    if (has > cap) scattered[at] = c * (cap / has);
+    if (any(isnan(c)) || any(isinf(c))) {
+        float3 nsum = 0.0;
+        float ncnt = 0.0;
+        static const int2 OFF[4] = { int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1) };
+        [unroll]
+        for (int i = 0; i < 4; i++) {
+            uint3 q = uint3(clamp(int2(at.xy) + OFF[i], int2(0, 0), int2(int(w) - 1, int(h) - 1)), at.z);
+            float3 nc = scattered[q];
+            if (!any(isnan(nc)) && !any(isinf(nc))) {
+                nsum += max(nc, 0.0);
+                ncnt += 1.0;
+            }
+        }
+        float3 fill = (ncnt > 0.0) ? (nsum / ncnt) : 0.0;
+        float fhas = dot(fill, LUMA);
+        if (fhas > cap) fill *= cap / max(fhas, 1e-6);
+        scattered[at] = fill;
+        return;
+    }
+    float3 clamped = max(c, 0.0);
+    float has = dot(clamped, LUMA);
+    if (has > cap) {
+        scattered[at] = clamped * (cap / max(has, 1e-6));
+    } else if (any(c < 0.0)) {
+        scattered[at] = clamped;
+    }
 }
 #endif
 
@@ -242,37 +281,52 @@ void reflect_light(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
     int2 p = int2((float2(at.xy) + 0.5) * size / float2(w, h));
     float3 c = seen(p, size);
-    // Nothing is reflected by the sky.
-    if (c.z >= 999.0) return;
-    float3 l = seen(p + int2(-1, 0), size), r = seen(p + int2(1, 0), size);
-    float3 u = seen(p + int2(0, -1), size), d = seen(p + int2(0, 1), size);
-    float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;
-    float3 dy = abs(u.z - c.z) < abs(d.z - c.z) ? c - u : d - c;
-    float3 n = normalize(cross(dy, dx) + float3(0, 0, -1e-9));
-    if (dot(n, c) > 0.0) n = -n;
-    float3 v = normalize(c);
-    float3 ray = v - 2.0 * dot(v, n) * n;
-    float2 g = (float2(p) + 0.5) / size * float2(PX, PY) - 0.5;
-    int2 g0 = int2(floor(g));
-    float2 f = g - float2(g0);
-    float4 sr = 0, sg = 0, sb = 0;
-    float sum = 0;
-    for (int k = 0; k < 4; k++) {
-        int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
-        float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
-        float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
-        float wgt = (b.x * b.y + 1e-3) / (0.02 + abs(z - c.z) / c.z);
-        uint at0 = (q.y * PX + q.x) * 3;
-        sr += wgt * points[at0];
-        sg += wgt * points[at0 + 1];
-        sb += wgt * points[at0 + 2];
-        sum += wgt;
+    float3 found;
+    if (c.z >= 999.0) {
+        /*Translucent window glass with sky behind it has c.z >= 999.0; fill with smooth bilinear probe fallback instead of leaving it black/blinking.*/
+        float2 g = (float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        float3 seen_there = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float2 b = float2(k & 1 ? f.x : 1.0 - f.x, k >> 1 ? f.y : 1.0 - f.y);
+            uint at0 = (q.y * PX + q.x) * 3;
+            seen_there += (b.x * b.y) * float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+        }
+        found = lerp(seen_there, cells[CELLS].rgb, MEAN_SHARE) * level;
+        found = any(isnan(found)) || any(isinf(found)) ? 0.0 : max(found, 0.0);
+    } else {
+        float3 l = seen(p + int2(-1, 0), size), r = seen(p + int2(1, 0), size);
+        float3 u = seen(p + int2(0, -1), size), d = seen(p + int2(0, 1), size);
+        float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;
+        float3 dy = abs(u.z - c.z) < abs(d.z - c.z) ? c - u : d - c;
+        float3 n = normalize(cross(dy, dx) + float3(0, 0, -1e-9));
+        if (dot(n, c) > 0.0) n = -n;
+        float3 v = normalize(c);
+        float3 ray = v - 2.0 * dot(v, n) * n;
+        float2 g = (float2(p) + 0.5) / size * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        float4 sr = 0, sg = 0, sb = 0;
+        float sum = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
+            float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
+            float wgt = (b.x * b.y + 1e-3) / (0.08 + abs(z - c.z) / c.z);
+            uint at0 = (q.y * PX + q.x) * 3;
+            sr += wgt * points[at0];
+            sg += wgt * points[at0 + 1];
+            sb += wgt * points[at0 + 2];
+            sum += wgt;
+        }
+        float3 all = float3(sr.w, sg.w, sb.w) / sum;
+        found = all + 2.0 * float3(dot(sr.xyz, ray), dot(sg.xyz, ray), dot(sb.xyz, ray)) / sum;
+        found = clamp(found, 0.1 * all, 3.0 * all);
+        found = lerp(found, cells[CELLS].rgb, MEAN_SHARE) * level;
+        found = any(isnan(found)) || any(isinf(found)) ? 0.0 : max(found, 0.0);
     }
-    float3 all = float3(sr.w, sg.w, sb.w) / sum;
-    float3 found = all + 2.0 * float3(dot(sr.xyz, ray), dot(sg.xyz, ray), dot(sb.xyz, ray)) / sum;
-    found = clamp(found, 0.1 * all, 3.0 * all);
-    found = lerp(found, cells[CELLS].rgb, MEAN_SHARE) * level;
-    found = any(isnan(found)) || any(isinf(found)) ? 0.0 : max(found, 0.0);
 #ifdef AMBIENT_FAST
     if (constant <= 0.0) {
         reflected[at.xy] = found;
@@ -281,8 +335,10 @@ void reflect_light(uint3 at : SV_DispatchThreadID) {
 #endif
     float3 was = reflected[at.xy];
     was = any(isnan(was)) || any(isinf(was)) ? 0.0 : max(was, 0.0);
-    if ((chroma_scrub & 2) != 0 && was.g > 1.8 * max(was.r, was.b) && was.g > 0.05) {
-        was = found;
+    if ((chroma_scrub & 2) != 0) {
+        float grn_ratio = was.g / max(max(was.r, was.b), 1e-5);
+        float blend_g = smoothstep(1.6, 2.6, grn_ratio) * smoothstep(0.03, 0.08, was.g);
+        was = lerp(was, found, blend_g);
     }
     float has = dot(was, LUMA);
 #ifdef AMBIENT_SKY_CAP
@@ -311,9 +367,17 @@ void bound_light(uint3 at : SV_DispatchThreadID) {
     float3 found = cells[CELLS].rgb;
     if (strength > 0.0) {
 #endif
-        uint2 q = min(uint2((float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY)), uint2(PX - 1, PY - 1));
-        uint at0 = (q.y * PX + q.x) * 3;
-        float3 seen_there = float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+        /*Bilinearly filter the 160x90 probe grid instead of nearest-neighbor point sampling (removes 12x12 blocky reflection squares).*/
+        float2 g = (float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        float3 seen_there = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float2 b = float2(k & 1 ? f.x : 1.0 - f.x, k >> 1 ? f.y : 1.0 - f.y);
+            uint at0 = (q.y * PX + q.x) * 3;
+            seen_there += (b.x * b.y) * float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w);
+        }
         found = lerp(seen_there, found, MEAN_SHARE);
     }
     found *= level;
@@ -326,8 +390,10 @@ void bound_light(uint3 at : SV_DispatchThreadID) {
 #endif
     float3 was = reflected[at.xy];
     was = any(isnan(was)) || any(isinf(was)) ? 0.0 : max(was, 0.0);
-    if ((chroma_scrub & 2) != 0 && was.g > 1.8 * max(was.r, was.b) && was.g > 0.05) {
-        was = found;
+    if ((chroma_scrub & 2) != 0) {
+        float grn_ratio = was.g / max(max(was.r, was.b), 1e-5);
+        float blend_g = smoothstep(1.6, 2.6, grn_ratio) * smoothstep(0.03, 0.08, was.g);
+        was = lerp(was, found, blend_g);
     }
     float has = dot(was, LUMA);
 #ifdef AMBIENT_SKY_CAP
@@ -344,7 +410,7 @@ float3 unpack(uint v) {
     return float3(v & 511, (v >> 9) & 511, (v >> 18) & 511) * exp2(float(v >> 27) - 24.0);
 }
 uint pack(float3 c) {
-    c = clamp(c, 0.0, 65408.0);
+    c = clamp(c, 0.0, 64512.0);
     float top = max(c.r, max(c.g, c.b));
     int e = clamp(int(floor(log2(max(top, 1e-9)))) + 16, 0, 31);
     float scale = exp2(float(24 - e));
@@ -378,21 +444,24 @@ void clamp_reflect(uint3 at : SV_DispatchThreadID) {
 #ifdef AMBIENT_GUARD
     }
 #endif
-    float cap = max(air * max(around * level, 0.15), 0.25);
+    float cap = max(air * max(around * level, 0.20), 0.35);
     float3 c = unpack(reflected_hist[at.xy]);
     if (any(isnan(c)) || any(isinf(c))) {
-        reflected_hist[at.xy] = 0u;
+        /*Replace NaN/Inf reflection texels with soft room ambient instead of solid black (prevents black blotches).*/
+        reflected_hist[at.xy] = pack(room * 0.25);
         return;
     }
     c = max(c, 0.0);
-    if ((chroma_scrub & 2) != 0 && c.g > 1.8 * max(c.r, c.b) && c.g > 0.05) {
-        reflected_hist[at.xy] = 0u;
-        return;
+    if ((chroma_scrub & 2) != 0) {
+        float grn_ratio = c.g / max(max(c.r, c.b), 1e-5);
+        float blend_g = smoothstep(1.6, 2.6, grn_ratio) * smoothstep(0.03, 0.08, c.g);
+        c = lerp(c, room * 0.25, blend_g);
     }
     float has = dot(c, LUMA);
     if (has > cap) {
-        reflected_hist[at.xy] = pack(c * (cap / has));
+        c *= cap / has;
     }
+    reflected_hist[at.xy] = pack(c);
 }
 #endif
 
@@ -420,21 +489,24 @@ void clamp_reflect_f32(uint3 at : SV_DispatchThreadID) {
 #ifdef AMBIENT_GUARD
     }
 #endif
-    float cap = max(air * max(around * level, 0.15), 0.25);
+    float cap = max(air * max(around * level, 0.20), 0.35);
     float3 c = reflected_f32[at.xy];
     if (any(isnan(c)) || any(isinf(c))) {
-        reflected_f32[at.xy] = 0.0;
+        /*Replace NaN/Inf reflection texels with soft room ambient instead of solid black (prevents black blotches).*/
+        reflected_f32[at.xy] = room * 0.25;
         return;
     }
     c = clamp(c, 0.0, 64512.0);
-    if ((chroma_scrub & 2) != 0 && c.g > 1.8 * max(c.r, c.b) && c.g > 0.05) {
-        reflected_f32[at.xy] = 0.0;
-        return;
+    if ((chroma_scrub & 2) != 0) {
+        float grn_ratio = c.g / max(max(c.r, c.b), 1e-5);
+        float blend_g = smoothstep(1.6, 2.6, grn_ratio) * smoothstep(0.03, 0.08, c.g);
+        c = lerp(c, room * 0.25, blend_g);
     }
     float has = dot(c, LUMA);
     if (has > cap) {
-        reflected_f32[at.xy] = c * (cap / has);
+        c *= cap / has;
     }
+    reflected_f32[at.xy] = c;
 }
 #endif
 
@@ -450,6 +522,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
 #endif
     int2 p = int2(at.xy);
     float3 c = seen(p, size);
+    /*Do not inject interior ambient stand-in light into sky pixels (prevents distant sky/window brightness flicker).*/
+    if (c.z >= 999.0) return;
     float3 l = seen(p + int2(-1, 0), size), r = seen(p + int2(1, 0), size);
     float3 u = seen(p + int2(0, -1), size), d = seen(p + int2(0, 1), size);
     float3 dx = abs(l.z - c.z) < abs(r.z - c.z) ? c - l : r - c;
@@ -470,7 +544,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
             float over = dot(v, n) - 0.004 * c.z - 0.005;
             sum += max(over, 0.0) / sqrt(vv + 1e-6) * saturate(1.0 - vv / (radius * radius));
         }
-        open = saturate(1.0 - strength * 2.0 * sum / N);
+        /*Clamp AO floor to 0.35 so foreground characters/hands/hair never get crushed into a black silhouette halo in non-RT.*/
+        open = clamp(1.0 - strength * 2.0 * sum / N, 0.35, 1.0);
     }
     float3 found;
     if (constant > 0.0) {
@@ -478,7 +553,8 @@ void raise(uint3 at : SV_DispatchThreadID) {
         light[p] = pack(found);
         return;
     }
-    float2 g = (float2(p) + 0.5) / size * float2(PX, PY) - 0.5 + (noise - 0.5) * 0.5;
+    /*Bilinearly sample the 160x90 probe grid without random spatial noise jitter (prevents distant flicker through windows/edges).*/
+    float2 g = (float2(p) + 0.5) / size * float2(PX, PY) - 0.5;
     int2 g0 = int2(floor(g));
     float2 f = g - float2(g0);
     float4 sr = 0, sg = 0, sb = 0;
@@ -487,7 +563,7 @@ void raise(uint3 at : SV_DispatchThreadID) {
         int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
         float z = seen(int2((float2(q) + 0.5) * size / float2(PX, PY)), size).z;
         float2 b = float2(k & 1 ? f.x : 1 - f.x, k >> 1 ? f.y : 1 - f.y);
-        float w = (b.x * b.y + 1e-3) / (0.02 + abs(z - c.z) / c.z);
+        float w = (b.x * b.y + 1e-3) / (0.08 + abs(z - c.z) / c.z);
         uint at0 = (q.y * PX + q.x) * 3;
         sr += w * points[at0];
         sg += w * points[at0 + 1];
@@ -512,13 +588,18 @@ void raise(uint3 at : SV_DispatchThreadID) {
     }
 #endif
     float3 was = unpack(light[p]);
-    was = (isnan(was) || isinf(was)) ? 0.0 : max(was, 0.0);
+    was = (isnan(was) || isinf(was)) ? found : max(was, 0.0);
     if ((chroma_scrub & 4) == 0) {
-        if (was.g < 0.5 * min(was.r, was.b) && max(was.r, was.b) > 0.02) was = 0.0;
-        if (was.b > 2.5 * was.g && was.b > was.r && was.b > 0.02) was = 0.0;
+        float mag_ratio = min(was.r, was.b) / max(was.g, 1e-5);
+        float blu_ratio = was.b / max(max(was.g, was.r), 1e-5);
+        float keep_m = 1.0 - smoothstep(1.8, 2.8, mag_ratio) * smoothstep(0.015, 0.04, max(was.r, was.b));
+        float keep_b = 1.0 - smoothstep(2.2, 3.2, blu_ratio) * smoothstep(0.015, 0.04, was.b);
+        was *= keep_m * keep_b;
     }
     if ((chroma_scrub & 2) != 0) {
-        if (was.g > 1.8 * max(was.r, was.b) && was.g > 0.05) was = 0.0;
+        float grn_ratio = was.g / max(max(was.r, was.b), 1e-5);
+        float keep_g = 1.0 - smoothstep(1.6, 2.6, grn_ratio) * smoothstep(0.03, 0.08, was.g);
+        was *= keep_g;
     }
     if ((chroma_scrub & 1) != 0) {
         if (was.g > 2.5 * max(was.r, was.b) && was.g > 0.02) was = 0.0;

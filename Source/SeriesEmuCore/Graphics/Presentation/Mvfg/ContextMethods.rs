@@ -51,9 +51,6 @@ impl Context {
             HISTORY_REST,
             "the picture before",
         )?;
-        let memory = 8 * u64::from(render[0]) * u64::from(render[1]) * 2
-            + elements * 4
-            + 4 * u64::from(size[0]) * u64::from(size[1]);
         Ok(Context {
             size,
             format,
@@ -70,7 +67,6 @@ impl Context {
                 vectors_scale: [0.0, 0.0],
                 valid: false,
             }),
-            memory,
         })
     }
 

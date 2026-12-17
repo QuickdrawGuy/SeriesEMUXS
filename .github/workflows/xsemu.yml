@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,18 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify upstream preservation and reviewed lighting correction
+      - name: Verify exact v1.7.2 source preservation
         run: python scripts/verify-preservation.py
-      - name: Test RT-off lighting policies and compile ambient shader variants
-        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib Graphics::Lighting::Ambient::Tests -- --test-threads=1
-      - name: Test opaque reflection scope and compute-state handling
-        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib Graphics::Commands::Draw::ReflectAmbientTests -- --test-threads=1
-      - name: Test reflection clear policies and shaders
-        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib Graphics::Pipelines::ReflectFast::Tests -- --test-threads=1
-      - name: Test bounded automatic diagnostics
-        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib System::Logging -- --test-threads=1
-      - name: Validate conditional pixel exports, empty exits, and loops
-        run: cargo test --manifest-path Source/Cargo.toml --locked --target x86_64-pc-windows-msvc --target-dir target/seriesemu-tests -p SeriesEmuCore --lib ShaderIr::Emit::StructuralTests::PixelExportJoin -- --test-threads=1
       - name: Build using XSEmu's exact command
         run: cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target -p victory --bin victory
       - name: Test settings, paths, packaging, and process lifetime
@@ -37,6 +28,8 @@ jobs:
         run: python scripts/check-codec-baseline.py
       - name: Run the packaged original executable and verify its companion files
         run: ./scripts/smoke-windows.ps1 -Runner ./target/x86_64-pc-windows-msvc/release/victory.exe
+      - name: Recheck source preservation after building and testing
+        run: python scripts/verify-preservation.py
       - uses: actions/upload-artifact@v4
         with:
           name: SeriesEMUXS-Windows

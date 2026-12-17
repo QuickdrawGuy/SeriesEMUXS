@@ -104,21 +104,36 @@ impl HostList {
             for held in &self.held_lately {
                 held.store(0, Ordering::Relaxed);
             }
+            for kept in &self.kept_lately {
+                kept.store(0, Ordering::Relaxed);
+            }
+            for tex in &self.textures_lately {
+                tex.store(0, Ordering::Relaxed);
+            }
         }
+        let dirty = self.dirty_mask.swap(0, Ordering::AcqRel);
         crate::Graphics::Query::reset(self);
         self.zones.reset();
-        self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        if (dirty & DIRTY_NAMED) != 0 {
+            self.named.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         self.entries
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
-        self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        if (dirty & DIRTY_AWAY) != 0 {
+            self.away.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
+        if (dirty & DIRTY_TWINS) != 0 {
+            self.twins.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        }
         self.pass_state.store(false, Ordering::Relaxed);
-        self.pipelines
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clear();
+        if (dirty & DIRTY_PIPELINES) != 0 {
+            self.pipelines
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
+        }
         self.card_reads
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -134,7 +149,7 @@ impl HostList {
             (c.1, c.2) = (0, false);
         }
         self.notes.lock().unwrap_or_else(|e| e.into_inner()).clear();
-        {
+        if (dirty & DIRTY_SCRATCH) != 0 {
             let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
             (scratch.current, scratch.used) = (0, 0);
             if !scratch.chunks.is_empty() {
@@ -165,6 +180,7 @@ impl HostList {
         let write = (wanted & WRITE_STATES) != 0;
         let class = use_class(wanted);
         let before = {
+            self.dirty_mask.fetch_or(DIRTY_NAMED, Ordering::Relaxed);
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
             let n = named
                 .entry(std::sync::Arc::as_ptr(copy) as usize)
@@ -206,6 +222,7 @@ impl HostList {
         written: bool,
     ) {
         {
+            self.dirty_mask.fetch_or(DIRTY_NAMED, Ordering::Relaxed);
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
             named
                 .entry(std::sync::Arc::as_ptr(copy) as usize)
@@ -260,6 +277,7 @@ impl HostList {
         let wanted = legal_for(copy.flags(), wanted);
         let to = if (wanted & !rest) == 0 { rest } else { wanted };
         let from = {
+            self.dirty_mask.fetch_or(DIRTY_AWAY, Ordering::Relaxed);
             let mut away = self.away.lock().unwrap_or_else(|e| e.into_inner());
             let at = away
                 .iter()
@@ -285,6 +303,9 @@ impl HostList {
     }
 
     pub(in crate::Graphics::Host) fn own_back(&self) {
+        if (self.dirty_mask.load(Ordering::Relaxed) & DIRTY_AWAY) == 0 {
+            return;
+        }
         let away = {
             let mut guard = self.away.lock().unwrap_or_else(|e| e.into_inner());
             if guard.is_empty() {
@@ -310,6 +331,7 @@ impl HostList {
 
     #[inline]
     pub(crate) fn holds_twin(&self, twin: &std::sync::Arc<crate::Graphics::Resource::Twin>) {
+        self.dirty_mask.fetch_or(DIRTY_TWINS, Ordering::Relaxed);
         self.twins
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -333,6 +355,7 @@ impl HostList {
         }
         self.holds_twin(twin);
         if !colour {
+            self.dirty_mask.fetch_or(DIRTY_NAMED, Ordering::Relaxed);
             let mut named = self.named.lock().unwrap_or_else(|e| e.into_inner());
             named
                 .entry(std::sync::Arc::as_ptr(depth) as usize)
@@ -528,6 +551,7 @@ impl HostList {
 
     #[inline]
     pub(crate) fn used_pipeline(&self, name: &std::sync::Arc<str>) {
+        self.dirty_mask.fetch_or(DIRTY_PIPELINES, Ordering::Relaxed);
         let mut pipelines = self.pipelines.lock().unwrap_or_else(|e| e.into_inner());
         if !pipelines
             .iter()

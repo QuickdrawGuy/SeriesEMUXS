@@ -27,6 +27,10 @@ pub struct ImportSite {
 
 extern "system" fn unimplemented_import(site: &'static ImportSite) -> u64 {
     let previous = site.calls.fetch_add(1, Ordering::Relaxed);
+    if crate::System::DebugMode::is_enabled() {
+        let name = format!("{}!{}", site.dll, site.symbol);
+        crate::System::DebugMode::log_hle_stub(&name, std::ptr::from_ref(site) as u64);
+    }
     match site.policy {
         UnimplementedPolicy::ReturnZero => {
             if previous == 0 {
@@ -39,6 +43,8 @@ extern "system" fn unimplemented_import(site: &'static ImportSite) -> u64 {
 
             let (dll, symbol) = (&site.dll, &site.symbol);
             let text = format!("SeriesEmu: unimplemented import {dll}!{symbol} called");
+            crate::System::DebugMode::log_session("ERROR", &text);
+            crate::System::DebugMode::flush();
             crate::Execution::log_crash(&text);
             // SAFETY: plain Win32 calls without preconditions.
             unsafe {

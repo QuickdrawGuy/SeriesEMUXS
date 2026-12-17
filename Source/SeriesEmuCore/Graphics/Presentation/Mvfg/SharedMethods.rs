@@ -274,8 +274,6 @@ pub(crate) struct Context {
     pub(in crate::Graphics::Presentation::Mvfg) levels: Vec<ID3D12Resource>,
     pub(in crate::Graphics::Presentation::Mvfg) level_size: Vec<[u32; 2]>,
     pub(in crate::Graphics::Presentation::Mvfg) history: Mutex<History>,
-
-    pub(crate) memory: u64,
 }
 
 // SAFETY: D3D12 objects are free-threaded; the history is behind its lock.

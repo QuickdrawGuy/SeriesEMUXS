@@ -171,7 +171,10 @@ pub(in crate::ShaderIr::Emit) fn branches_around_of(
     res: &crate::ShaderIr::Resource::Resources,
     needs: &[usize],
 ) -> Option<Vec<usize>> {
-    let _ = (p, res);
+    if crate::ShaderIr::Emit::ByHash::current_lowering().alike {
+        return crate::ShaderIr::Emit::Alike::find(p, st, &res.waterfall.reads)
+            .and_then(|a| a.branches_around(st, needs));
+    }
     branches_around(st, needs)
 }
 

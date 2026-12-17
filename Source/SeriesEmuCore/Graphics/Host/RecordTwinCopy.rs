@@ -422,6 +422,9 @@ pub(in crate::Graphics::Host) fn record_twin_copy(
 /// removal there names the list and command the card stopped at. NVIDIA keeps the
 /// small cost off.
 pub(crate) fn dred_on() -> bool {
+    if crate::System::DebugMode::is_enabled() {
+        return true;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         crate::Graphics::Dxgi::selected_card()

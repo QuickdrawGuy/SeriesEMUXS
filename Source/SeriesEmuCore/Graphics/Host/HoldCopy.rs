@@ -25,12 +25,18 @@ impl HostList {
 
     #[inline]
     pub(crate) fn keep(&self, object: &impl Interface) {
+        let raw = object.as_raw() as usize;
+        let slot = &self.kept_lately[(raw >> 5) & (KEPT_LATELY - 1)];
+        if slot.load(Ordering::Relaxed) == raw {
+            return;
+        }
         let mut deferred = self.deferred();
-        if deferred.kept_ids.insert(object.as_raw() as usize)
+        if deferred.kept_ids.insert(raw)
             && let Ok(object) = object.cast::<windows::core::IUnknown>()
         {
             deferred.kept.push(object);
         }
+        slot.store(raw, Ordering::Relaxed);
     }
 
     #[inline]
@@ -55,7 +61,13 @@ impl HostList {
 
     #[inline]
     pub(crate) fn first_use(&self, key: usize) -> bool {
-        self.deferred().textures.insert(key)
+        let slot = &self.textures_lately[(key >> 5) & (KEPT_LATELY - 1)];
+        if slot.load(Ordering::Relaxed) == key {
+            return false;
+        }
+        let inserted = self.deferred().textures.insert(key);
+        slot.store(key, Ordering::Relaxed);
+        inserted
     }
 
     #[inline]

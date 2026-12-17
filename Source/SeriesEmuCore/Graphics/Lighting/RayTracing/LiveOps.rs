@@ -69,6 +69,10 @@ pub(in crate::Graphics::Lighting::RayTracing) struct Structure {
 
     pub(in crate::Graphics::Lighting::RayTracing) updatable: bool,
 
+    pub(in crate::Graphics::Lighting::RayTracing) build_flags: u32,
+
+    pub(in crate::Graphics::Lighting::RayTracing) geom_sig: u64,
+
     pub(in crate::Graphics::Lighting::RayTracing) holds: Option<Arc<Holds>>,
 
     pub(in crate::Graphics::Lighting::RayTracing) range: Option<Arc<Range>>,

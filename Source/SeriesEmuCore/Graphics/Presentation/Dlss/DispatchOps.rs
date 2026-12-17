@@ -202,6 +202,9 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
         }
     }
     if let Some(fsr) = &ctx.fsr {
+        crate::Graphics::List::with_state(title_list, |list, _state| {
+            let _ = sanitize_hdr_color(list, color, render);
+        });
         return crate::Graphics::Fsr::dispatch(fsr, ctx.flags, desc, title_list);
     }
     let Some(ngx) = NGX.get() else {
@@ -212,6 +215,7 @@ pub extern "system" fn dispatch(context: *mut *mut c_void, desc: *const u8) -> u
     let (title_depth, title_vectors) = (depth, vectors);
     crate::Graphics::List::with_state(title_list, |list, state| {
         ran = true;
+        let _ = sanitize_hdr_color(list, color, render);
         let found = (
             input(list, color),
             input(list, depth),
@@ -476,3 +480,379 @@ unsafe impl Send for Feature {}
 
 // SAFETY: as above.
 unsafe impl Sync for Feature {}
+
+/*Pre-upscaler GPU HDR NaN/Inf/negative texel neighbor-fill pass (prevents black squares around bright lights and edges).*/
+const SANITIZE_HDR_HLSL: &str = r#"
+cbuffer Dim : register(b0)
+{
+    uint width;
+    uint height;
+};
+RWTexture2D<float4> img : register(u0);
+
+[numthreads(8, 8, 1)]
+void main(uint3 at : SV_DispatchThreadID)
+{
+    if (at.x >= width || at.y >= height) return;
+    float4 c = img[at.xy];
+    bool bad = any(isnan(c.rgb)) || any(isinf(c.rgb)) || any(c.rgb < 0.0) || any(c.rgb > 65000.0);
+    float center_max = bad ? 0.0 : max(c.r, max(c.g, c.b));
+    /*Catch both exact 0.0 zeroed-NaN pixels and fog-lifted dark dots (< 0.015) that are >= 4.5x darker than a completely surrounding lit ring.*/
+    bool maybe_black_speck = !bad && (center_max < 0.015);
+    if (!bad && !maybe_black_speck) return;
+    float bright_thresh = max(center_max * 4.5, 0.025);
+    /*Average valid 8-neighbors with per-sample HDR clamp (4.0) so NaN texels and isolated 1x1..3x1 / 2x2 black dots blend cleanly without white sparkles.*/
+    float3 sum = 0.0;
+    float count = 0.0;
+    float3 lit_sum = 0.0;
+    float lit_count = 0.0;
+    uint inner_lit = 0;
+    [unroll]
+    for (int dy = -1; dy <= 1; dy++)
+    {
+        [unroll]
+        for (int dx = -1; dx <= 1; dx++)
+        {
+            if (dx == 0 && dy == 0) continue;
+            int2 q = clamp(int2(at.xy) + int2(dx, dy), int2(0, 0), int2(width - 1, height - 1));
+            float3 n = img[q].rgb;
+            if (!any(isnan(n)) && !any(isinf(n)) && all(n >= 0.0) && all(n <= 65000.0))
+            {
+                float3 nc = min(n, 4.0);
+                sum += nc;
+                count += 1.0;
+                if (max(n.r, max(n.g, n.b)) > bright_thresh)
+                {
+                    inner_lit++;
+                    lit_sum += nc;
+                    lit_count += 1.0;
+                }
+            }
+        }
+    }
+    if (maybe_black_speck)
+    {
+        /*Check the 16-pixel 5x5 outer ring: isolated 1x1..3x1 / 2x2 black dots have >=15/16 (or 16/16) much-brighter outer pixels, whereas any 1px wire/fence/edge cuts >=2 outer pixels (<=14) and stays untouched.*/
+        uint outer_lit = 0;
+        float3 outer_sum = 0.0;
+        float outer_count = 0.0;
+        [unroll]
+        for (int oy = -2; oy <= 2; oy++)
+        {
+            [unroll]
+            for (int ox = -2; ox <= 2; ox++)
+            {
+                if (abs(ox) < 2 && abs(oy) < 2) continue;
+                int2 q = clamp(int2(at.xy) + int2(ox, oy), int2(0, 0), int2(width - 1, height - 1));
+                float3 n = img[q].rgb;
+                if (!any(isnan(n)) && !any(isinf(n)) && all(n >= 0.0) && all(n <= 65000.0))
+                {
+                    if (max(n.r, max(n.g, n.b)) > bright_thresh)
+                    {
+                        outer_lit++;
+                        outer_sum += min(n, 4.0);
+                        outer_count += 1.0;
+                    }
+                }
+            }
+        }
+        bool isolated = (inner_lit >= 7) || (outer_lit == 16) || (inner_lit >= 6 && outer_lit >= 15);
+        if (!isolated) return;
+        if (lit_count == 0.0 && outer_count > 0.0)
+        {
+            lit_sum = outer_sum;
+            lit_count = outer_count;
+        }
+        float3 fill = (lit_count > 0.0) ? (lit_sum / lit_count) : ((count > 0.0) ? (sum / count) : 0.0);
+        float a = (isnan(c.a) || isinf(c.a)) ? 1.0 : saturate(c.a);
+        img[at.xy] = float4(fill, a);
+        return;
+    }
+    if (count == 0.0)
+    {
+        /*Fallback wider rings so multi-pixel NaN/negative blocks never turn into solid black rectangles.*/
+        static const int2 DIRS[8] = {
+            int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1),
+            int2(-1, -1), int2(1, -1), int2(-1, 1), int2(1, 1)
+        };
+        [unroll]
+        for (int r = 4; r <= 12; r += 4)
+        {
+            if (count > 0.0) break;
+            [unroll]
+            for (int i = 0; i < 8; i++)
+            {
+                int2 q = clamp(int2(at.xy) + DIRS[i] * r, int2(0, 0), int2(width - 1, height - 1));
+                float3 n = img[q].rgb;
+                if (!any(isnan(n)) && !any(isinf(n)) && all(n >= 0.0) && all(n <= 65000.0))
+                {
+                    sum += min(n, 4.0);
+                    count += 1.0;
+                }
+            }
+        }
+    }
+    float3 clean = (count > 0.0) ? (sum / count) : 0.0;
+    float a = (isnan(c.a) || isinf(c.a)) ? 1.0 : saturate(c.a);
+    img[at.xy] = float4(clean, a);
+}
+"#;
+
+struct SanitizePass
+{
+    views: windows::Win32::Graphics::Direct3D12::ID3D12DescriptorHeap,
+    cpu: usize,
+    gpu: u64,
+    step: u32,
+    next: std::sync::atomic::AtomicU32,
+    root: windows::Win32::Graphics::Direct3D12::ID3D12RootSignature,
+    pso: windows::Win32::Graphics::Direct3D12::ID3D12PipelineState,
+}
+
+// SAFETY: D3D12 COM objects are free-threaded.
+unsafe impl Send for SanitizePass {}
+// SAFETY: D3D12 COM objects are free-threaded.
+unsafe impl Sync for SanitizePass {}
+
+const SANITIZE_SLOTS: u32 = 64;
+
+fn sanitize_pass(device: &windows::Win32::Graphics::Direct3D12::ID3D12Device) -> Option<&'static SanitizePass>
+{
+    use windows::Win32::Graphics::Direct3D::ID3DBlob;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::core::s;
+
+    static PASS: OnceLock<Option<SanitizePass>> = OnceLock::new();
+    PASS.get_or_init(|| {
+        let code = crate::Graphics::Host::compile(SANITIZE_HDR_HLSL, s!("main"), s!("cs_5_1")).ok()?;
+        let range = D3D12_DESCRIPTOR_RANGE {
+            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+            NumDescriptors: 1,
+            BaseShaderRegister: 0,
+            RegisterSpace: 0,
+            OffsetInDescriptorsFromTableStart: 0,
+        };
+        let params = [
+            crate::Graphics::Host::root_param_constants(0, 2),
+            D3D12_ROOT_PARAMETER {
+                ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+                Anonymous: D3D12_ROOT_PARAMETER_0 {
+                    DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE {
+                        NumDescriptorRanges: 1,
+                        pDescriptorRanges: &range,
+                    },
+                },
+                ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+            },
+        ];
+        let desc = D3D12_ROOT_SIGNATURE_DESC {
+            NumParameters: params.len() as u32,
+            pParameters: params.as_ptr(),
+            NumStaticSamplers: 0,
+            pStaticSamplers: std::ptr::null(),
+            Flags: D3D12_ROOT_SIGNATURE_FLAG_NONE,
+        };
+        // SAFETY: valid root signature, descriptor heap, and compute PSO descriptions.
+        unsafe {
+            let mut blob: Option<ID3DBlob> = None;
+            D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1, &mut blob, None).ok()?;
+            let blob = blob?;
+            let bytes = std::slice::from_raw_parts(
+                blob.GetBufferPointer().cast::<u8>(),
+                blob.GetBufferSize(),
+            );
+            let root: ID3D12RootSignature = device.CreateRootSignature(0, bytes).ok()?;
+            let pso: ID3D12PipelineState = device
+                .CreateComputePipelineState(&D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                    pRootSignature: std::mem::transmute_copy(&root),
+                    CS: D3D12_SHADER_BYTECODE {
+                        pShaderBytecode: code.as_ptr().cast(),
+                        BytecodeLength: code.len(),
+                    },
+                    ..Default::default()
+                })
+                .ok()?;
+            let kind = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+            let views: ID3D12DescriptorHeap = device
+                .CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
+                    Type: kind,
+                    NumDescriptors: SANITIZE_SLOTS,
+                    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
+                    NodeMask: 0,
+                })
+                .ok()?;
+            Some(SanitizePass {
+                cpu: views.GetCPUDescriptorHandleForHeapStart().ptr,
+                gpu: views.GetGPUDescriptorHandleForHeapStart().ptr,
+                step: device.GetDescriptorHandleIncrementSize(kind),
+                views,
+                next: std::sync::atomic::AtomicU32::new(0),
+                root,
+                pso,
+            })
+        }
+    })
+    .as_ref()
+}
+
+pub(crate) fn sanitize_host_texture(
+    device: &windows::Win32::Graphics::Direct3D12::ID3D12Device,
+    list: &windows::Win32::Graphics::Direct3D12::ID3D12GraphicsCommandList,
+    res: &windows::Win32::Graphics::Direct3D12::ID3D12Resource,
+    render: [u32; 2],
+) -> bool
+{
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    if render[0] == 0 || render[1] == 0
+    {
+        return false;
+    }
+    // SAFETY: live D3D12 resource.
+    let desc = unsafe { res.GetDesc() };
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || desc.SampleDesc.Count != 1
+        || (desc.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0) == 0
+    {
+        return false;
+    }
+    let Some(pass) = sanitize_pass(device) else
+    {
+        return false;
+    };
+    let slot = pass.next.fetch_add(1, Relaxed) % SANITIZE_SLOTS;
+    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+        ptr: pass.cpu + (slot * pass.step) as usize,
+    };
+    let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+        ptr: pass.gpu + u64::from(slot * pass.step),
+    };
+    let uav_desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: desc.Format,
+        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_UAV {
+                MipSlice: 0,
+                PlaneSlice: 0,
+            },
+        },
+    };
+    let w = render[0].min(desc.Width as u32);
+    let h = render[1].min(desc.Height);
+    let dims = [w, h];
+    let uav_barrier = D3D12_RESOURCE_BARRIER {
+        Type: D3D12_RESOURCE_BARRIER_TYPE_UAV,
+        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
+        Anonymous: D3D12_RESOURCE_BARRIER_0 {
+            UAV: std::mem::ManuallyDrop::new(D3D12_RESOURCE_UAV_BARRIER {
+                pResource: std::mem::ManuallyDrop::new(Some(res.clone())),
+            }),
+        },
+    };
+
+    // SAFETY: valid device, open command list, live UAV resource and shader-visible heap.
+    unsafe {
+        device.CreateUnorderedAccessView(res, None, Some(&uav_desc), cpu);
+        list.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        list.SetComputeRootSignature(&pass.root);
+        list.SetPipelineState(&pass.pso);
+        list.SetComputeRoot32BitConstants(0, 2, dims.as_ptr().cast(), 0);
+        list.SetComputeRootDescriptorTable(1, gpu);
+        list.Dispatch(w.div_ceil(8), h.div_ceil(8), 1);
+        list.ResourceBarrier(&[uav_barrier]);
+    }
+    true
+}
+
+fn sanitize_hdr_color(
+    list: &crate::Graphics::Host::HostList,
+    title_color: This,
+    render: [u32; 2],
+) -> bool
+{
+    use windows::Win32::Graphics::Direct3D12::*;
+
+    if title_color.is_null() || render[0] == 0 || render[1] == 0
+    {
+        return false;
+    }
+    let Some(host) = crate::Graphics::Host::host() else
+    {
+        return false;
+    };
+    let Some(res) = crate::Graphics::Resource::host_resource(title_color) else
+    {
+        return false;
+    };
+    // SAFETY: live D3D12 resource.
+    let desc = unsafe { res.GetDesc() };
+    if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+        || desc.SampleDesc.Count != 1
+        || (desc.Flags.0 & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS.0) == 0
+    {
+        return false;
+    }
+    let Some(pass) = sanitize_pass(&host.device) else
+    {
+        return false;
+    };
+
+    /*Transition color into UNORDERED_ACCESS via SeriesEmu's layout tracker so barriers stay 100% valid.*/
+    let Some(uav_res) = output_resource(list, title_color) else
+    {
+        return false;
+    };
+    let slot = pass.next.fetch_add(1, Relaxed) % SANITIZE_SLOTS;
+    let cpu = D3D12_CPU_DESCRIPTOR_HANDLE {
+        ptr: pass.cpu + (slot * pass.step) as usize,
+    };
+    let gpu = D3D12_GPU_DESCRIPTOR_HANDLE {
+        ptr: pass.gpu + u64::from(slot * pass.step),
+    };
+    let uav_desc = D3D12_UNORDERED_ACCESS_VIEW_DESC {
+        Format: desc.Format,
+        ViewDimension: D3D12_UAV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+            Texture2D: D3D12_TEX2D_UAV {
+                MipSlice: 0,
+                PlaneSlice: 0,
+            },
+        },
+    };
+    let w = render[0].min(desc.Width as u32);
+    let h = render[1].min(desc.Height);
+    let dims = [w, h];
+
+    // SAFETY: valid device, open command list, live UAV resource and shader-visible heap.
+    unsafe {
+        host.device
+            .CreateUnorderedAccessView(uav_res, None, Some(&uav_desc), cpu);
+        let l = &list.list;
+        l.SetDescriptorHeaps(&[Some(pass.views.clone())]);
+        l.SetComputeRootSignature(&pass.root);
+        l.SetPipelineState(&pass.pso);
+        l.SetComputeRoot32BitConstants(0, 2, dims.as_ptr().cast(), 0);
+        l.SetComputeRootDescriptorTable(1, gpu);
+        l.Dispatch(w.div_ceil(8), h.div_ceil(8), 1);
+    }
+    crate::Graphics::Barriers::uav_wait(list);
+    true
+}
+
+#[cfg(test)]
+mod SanitizeTests
+{
+    use super::*;
+
+    #[test]
+    fn SanitizeHdrShaderCompiles()
+    {
+        let code = crate::Graphics::Host::compile(
+            SANITIZE_HDR_HLSL,
+            windows::core::s!("main"),
+            windows::core::s!("cs_5_1"),
+        )
+        .expect("SANITIZE_HDR_HLSL must compile with FXC");
+        assert!(!code.is_empty());
+    }
+}

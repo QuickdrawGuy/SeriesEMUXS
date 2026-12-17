@@ -72,4 +72,10 @@ pub(crate) fn frame() {
     };
 
     super::Hud::on_frame(gpu_busy, presented_fps);
+    if crate::System::DebugMode::is_enabled() {
+        if let Some(host) = crate::Graphics::Host::host() {
+            host.log_messages();
+        }
+        crate::System::DebugMode::on_frame_present(gpu_busy);
+    }
 }

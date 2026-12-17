@@ -105,7 +105,11 @@ pub fn spawn_auto_stamp_after_warmup(cache_dir: PathBuf) {
         });
 }
 
-pub fn run(jobs: Option<usize>, again: bool, used: bool, all: bool) -> Result<()> {
+pub fn run(jobs: Option<usize>, again: bool, used: bool, all: bool, hw_rt: bool) -> Result<()> {
+    SeriesEmuCore::System::LaunchOptions::Set(
+        SeriesEmuCore::System::LaunchOptions::LaunchOption::HardwareRayTracing,
+        if hw_rt { "1" } else { "0" },
+    );
     let cache_dir = resolve_cache_dir()?;
     let shaders_dir = cache_dir.join("shaders");
     let pipelines_dir = cache_dir.join("pipelines");

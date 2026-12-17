@@ -296,6 +296,7 @@ pub(in crate::Graphics::Resources::Resource) fn new_resource(
         heap_flags,
         backing,
         host: Hosted {
+            fast: std::sync::OnceLock::new(),
             made: std::sync::Mutex::new(None),
             layout,
             // SAFETY: the title passes a whole clear value (the format,

@@ -537,7 +537,9 @@ pub(in crate::Graphics::Resources::Mips) mod Tests {
     fn kept_bytes_and_emergency_trim_caps_scale() {
         const GIB: u64 = 1 << 30;
         assert_eq!(kept_bytes_cap_for(16 * GIB, 16 * GIB), 96 << 20);
-        assert_eq!(kept_bytes_cap_for(32 * GIB, 7 * GIB), 16 << 20);
+        assert_eq!(kept_bytes_cap_for(32 * GIB, 4 * GIB), 8 << 20);
+        assert_eq!(kept_bytes_cap_for(32 * GIB, 6 * GIB), 32 << 20);
+        assert_eq!(kept_bytes_cap_for(32 * GIB, 7 * GIB), 128 << 20);
         assert_eq!(kept_bytes_cap_for(32 * GIB, 10 * GIB), 256 << 20);
         assert_eq!(kept_bytes_cap_for(32 * GIB, 16 * GIB), 512 << 20);
         assert_eq!(kept_bytes_cap_for(64 * GIB, 16 * GIB), 1024 << 20);

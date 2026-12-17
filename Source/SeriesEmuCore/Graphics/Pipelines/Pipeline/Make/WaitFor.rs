@@ -62,6 +62,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     if p.made.get().is_none() {
+        let debug_wait_start = crate::System::DebugMode::is_enabled().then(std::time::Instant::now);
         start(p, REQUESTED);
         if p.dropped_while_compiled() {
             return p.made.get()?.as_ref();
@@ -75,6 +76,7 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                 wait_budgeted(p, frame, budget);
                 if p.made.get().is_none() && !p.dropped_while_compiled() {
                     p.dropped_once.store(true, Ordering::Relaxed);
+                    bump(p);
                 }
             } else if must_wait || waits_for_all() {
                 wait_for(p, frame);
@@ -85,6 +87,11 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
                     wait_lasting(p, frame);
                 }
             }
+        }
+        if let Some(t0) = debug_wait_start {
+            let wait_us = t0.elapsed().as_micros() as u64;
+            let dropped = p.made.get().is_none();
+            crate::System::DebugMode::record_pso_wait(&p.key, wait_us, dropped);
         }
     }
     p.made.get()?.as_ref()

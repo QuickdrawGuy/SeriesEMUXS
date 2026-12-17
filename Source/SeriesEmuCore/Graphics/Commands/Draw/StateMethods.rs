@@ -16,6 +16,12 @@ fn log_indirect_rects_fallback() {
 
 #[cold]
 #[inline(never)]
+fn log_indirect_sky_miss_dropped() {
+    once!("reflections: indirect CS_RayMiss for opaque surfaces left out");
+}
+
+#[cold]
+#[inline(never)]
 fn log_indirect_drop(reason: &str) {
     INDIRECT_DROP_SAID.call_once(|| {
         tracing::warn!(reason, "indirect execution: dropped, and why (said once)");
@@ -61,6 +67,7 @@ impl State {
             unsafe {
                 list.list
                     .DrawIndexedInstanced(indices, instances, first, base, first_instance);
+                crate::System::DebugMode::record_draw();
             }
             DRAWN.fetch_add(1, Ordering::Relaxed);
             self.queried(list, true);
@@ -126,8 +133,12 @@ impl State {
                 DROPPED.fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            if max != 0 && self.replace_sky_miss(list, p) {
-                return true;
+            if self.sky_miss_left_out(p) {
+                if self.seed_left_out_miss(list, p) || self.fast_clear_left_out_miss(list, p) {
+                    return true;
+                }
+                log_indirect_sky_miss_dropped();
+                return false;
             }
         }
 
@@ -147,10 +158,10 @@ impl State {
             None => None,
         };
 
-        if !ensure_host_signature(kind, stride) {
+        let Some(sig_idx) = ensure_host_signature(kind, stride) else {
             log_indirect_drop("no host signature");
             return false;
-        }
+        };
 
         let offset = args.offset(arguments);
         let split_base = if kind == DISPATCH && max == 1 && count.is_none() {
@@ -160,6 +171,7 @@ impl State {
                     .and_then(|stage| crate::Graphics::Indirect::bounded(stage.shader.hash.as_str()))
                     .is_none()
                     && ensure_host_signature(DISPATCH, crate::Graphics::Indirect::PART_BYTES as u32)
+                        .is_some()
             })
         } else {
             None
@@ -228,7 +240,7 @@ impl State {
                 Some((s, at)) => (Some(&s.buffer), s.offset(*at)),
                 None => (None, 0),
             };
-            with_tls_signature(kind, stride, |signature| {
+            with_tls_signature_at(sig_idx, |signature| {
                 // SAFETY: command list is open and argument/count buffers are refreshed.
                 unsafe {
                     list.list.ExecuteIndirect(
@@ -328,26 +340,32 @@ fn sig_key(kind: u32, stride: u32) -> u64 {
 }
 
 #[inline]
-fn ensure_host_signature(kind: u32, stride: u32) -> bool {
+fn ensure_host_signature(kind: u32, stride: u32) -> Option<usize> {
     let key = sig_key(kind, stride);
-    if TLS_SIGNATURES.with_borrow(|cache| cache.iter().any(|&(k, _)| k == key)) {
-        return true;
+    if let Some(idx) = TLS_SIGNATURES.with_borrow(|cache| cache.iter().position(|&(k, _)| k == key))
+    {
+        return Some(idx);
     }
     populate_tls_signature(kind, stride, key)
 }
 
 #[cold]
 #[inline(never)]
-fn populate_tls_signature(kind: u32, stride: u32, key: u64) -> bool {
-    let Some(signature) = host_signature_made(kind, stride) else {
-        return false;
-    };
-    TLS_SIGNATURES.with_borrow_mut(|cache| {
-        if !cache.iter().any(|&(k, _)| k == key) {
-            cache.push((key, signature));
+fn populate_tls_signature(kind: u32, stride: u32, key: u64) -> Option<usize> {
+    let signature = host_signature_made(kind, stride)?;
+    Some(TLS_SIGNATURES.with_borrow_mut(|cache| {
+        if let Some(idx) = cache.iter().position(|&(k, _)| k == key) {
+            return idx;
         }
-    });
-    true
+        let idx = cache.len();
+        cache.push((key, signature));
+        idx
+    }))
+}
+
+#[inline]
+fn with_tls_signature_at<R>(idx: usize, f: impl FnOnce(&ID3D12CommandSignature) -> R) -> R {
+    TLS_SIGNATURES.with_borrow(|cache| f(&cache[idx].1))
 }
 
 #[inline]
