@@ -2,23 +2,71 @@ name: XSEmu Windows build
 on:
   push:
     branches: [main]
+    paths: ['Source/**', 'apps/**', 'crates/**', 'scripts/**', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', 'SNAKE_ENGINE.json', 'SNAKE_SOURCE.json', 'README_XSEMU.md']
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_snapshot:
+        description: Publish the reviewed SnakeEmus integration, then validate it
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
   group: xsemu-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 jobs:
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 45
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_snapshot && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Verify exact v1.7.2 source preservation
+      - name: Append the reviewed XSEmu integration without rewriting history
+        id: source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -f .xsemu-source.patch
+          git merge-base --is-ancestor 0e9ef479f19eb46addeaf9179467cbd87c177a76 HEAD
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git config core.hooksPath /dev/null
+          transport="$RUNNER_TEMP/xsemu-source.patch"
+          cp .xsemu-source.patch "$transport"
+          git am "$transport"
+          git fetch --no-tags https://github.com/QuickdrawGuy/SnakeEmus.git 5d9231d44c28a12fa4445c878b0f33e54336f232
+          python scripts/verify-preservation.py
+          rm .xsemu-source.patch
+          git add .xsemu-source.patch
+          git commit -m 'Remove completed XSEmu publication transport'
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  windows:
+    needs: publish
+    if: always() && (needs.publish.result == 'success' || needs.publish.result == 'skipped')
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.publish.outputs.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the exact SnakeEmus engine reference
+        shell: pwsh
+        run: |
+          $pin = Get-Content SNAKE_ENGINE.json -Raw | ConvertFrom-Json
+          git fetch --no-tags $pin.repository $pin.commit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify exact SnakeEmus engine preservation
         run: python scripts/verify-preservation.py
       - name: Build using XSEmu's exact command
         run: cargo build --locked --release --target x86_64-pc-windows-msvc --target-dir target -p victory --bin victory
@@ -26,7 +74,7 @@ jobs:
         run: cargo test --locked -p victory --lib -- --test-threads=1
       - name: Check original codecs against their upstream baseline
         run: python scripts/check-codec-baseline.py
-      - name: Run the packaged original executable and verify its companion files
+      - name: Run the packaged executable and verify its companion files
         run: ./scripts/smoke-windows.ps1 -Runner ./target/x86_64-pc-windows-msvc/release/victory.exe
       - name: Recheck source preservation after building and testing
         run: python scripts/verify-preservation.py
