@@ -2,7 +2,7 @@ use sha2::{Digest, Sha256};
 use std::{env, fs, io, path::PathBuf, process::Command};
 
 const RELEASE_URL: &str =
-    "https://github.com/ultimateskidder69420/SeriesEmu/releases/download/v1.7.2/release.zip";
+    "https://github.com/QuickdrawGuy/SnakeEmus/releases/download/runtime-v1.7.2/SeriesEmu-v1.7.2-runtime.zip";
 const RELEASE_SHA256: &str = "35becb5623606b553af6fc113e0d8e599950130286d07854e09a3550b23ffd4d";
 
 fn main() {
