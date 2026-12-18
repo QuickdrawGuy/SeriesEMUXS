@@ -54,7 +54,7 @@ fn main() {
         }
         flags.push_str(&arg);
     }
-    println!("cargo:warning=Building unmodified SeriesEmu v1.7.2 with its original launcher");
+    println!("cargo:warning=Building the pinned SnakeEmus PR2 validation engine with the original SeriesEmu launcher");
     let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(root.join("Source"))
         .args([

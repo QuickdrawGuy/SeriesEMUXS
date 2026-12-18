@@ -82,7 +82,7 @@ pub(in crate::Graphics::Resources::Mips) const fn kept_bytes_cap_base(
     {
         96 << 20
     }
-    else if total_phys < 48 * GIB
+    else if total_phys < 28 * GIB
     {
         512 << 20
     }

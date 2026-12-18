@@ -527,6 +527,130 @@ pub(crate) fn without_skips(p: &Program, deep: bool) -> Option<Program> {
 }
 
 
+pub(crate) fn sink_wave_skips(p: &Program) -> Option<Program> {
+    let n = p.blocks.len();
+    let is_pure_wave_block = |b: usize| -> bool {
+        let mut has_wave = false;
+        for inst in &p.blocks[b].insts {
+            let name = inst.name();
+            let pure = match &inst.fields {
+                Fields::Valu(v) => {
+                    if v.dpp.is_some()
+                        || matches!(name, "v_readlane_b32" | "v_readfirstlane_b32")
+                        || name.starts_with("v_permlane")
+                    {
+                        has_wave = true;
+                    }
+                    true
+                }
+                Fields::Sop { .. } => {
+                    if name.starts_with("s_setpc")
+                        || name.starts_with("s_swappc")
+                        || name.starts_with("s_call")
+                        || name.starts_with("s_rfe")
+                        || name.starts_with("s_sendmsg")
+                        || name.starts_with("s_trap")
+                        || name.starts_with("s_endpgm")
+                    {
+                        return false;
+                    }
+                    if name.starts_with("s_bcnt1_") || name.starts_with("s_ff1_") {
+                        has_wave = true;
+                    }
+                    true
+                }
+                _ => false,
+            };
+            if !pure {
+                return false;
+            }
+        }
+        has_wave
+    };
+
+    let mut plan: Vec<(usize, usize, usize, bool)> = Vec::new();
+    let mut touched = vec![false; n];
+    for b in 0..n {
+        if touched[b] {
+            continue;
+        }
+        let Exit::Branch { taken, not_taken } = p.blocks[b].exit else {
+            continue;
+        };
+        if taken == not_taken {
+            continue;
+        }
+        let Some(last) = p.blocks[b].insts.last() else {
+            continue;
+        };
+        if !matches!(last.name(), "s_cbranch_scc0" | "s_cbranch_scc1")
+            || last.read(Reg::Scc).is_none()
+        {
+            continue;
+        }
+        let cand = [
+            (not_taken, taken, false),
+            (taken, not_taken, true),
+        ]
+        .into_iter()
+        .find(|&(body, join, _)| {
+            body != b
+                && body != join
+                && !touched[body]
+                && !touched[join]
+                && p.blocks[body].preds.as_slice() == [b]
+                && p.blocks[body].phis.is_empty()
+                && p.blocks[body].exit == Exit::Jump(join)
+                && p.blocks[join].preds.iter().filter(|&&q| q == b).count() == 1
+                && is_pure_wave_block(body)
+        });
+        if let Some((body, join, body_is_taken)) = cand {
+            touched[b] = true;
+            touched[body] = true;
+            touched[join] = true;
+            plan.push((b, body, join, body_is_taken));
+        }
+    }
+    if plan.is_empty() {
+        return None;
+    }
+
+    let mut out = p.clone();
+    for (b, body, join, body_is_taken) in plan {
+        let stub = out.blocks.len();
+        let branch = out.blocks[b].insts.pop().expect("checked s_cbranch_scc*");
+        out.blocks[b].exit = Exit::Jump(body);
+        out.blocks[body].insts.push(branch);
+        out.blocks[body].exit = if body_is_taken {
+            Exit::Branch {
+                taken: join,
+                not_taken: stub,
+            }
+        } else {
+            Exit::Branch {
+                taken: stub,
+                not_taken: join,
+            }
+        };
+        let join_offset = out.blocks[join].offset;
+        out.blocks.push(Block {
+            offset: join_offset,
+            preds: vec![body],
+            phis: Vec::new(),
+            insts: Vec::new(),
+            exit: Exit::Jump(join),
+        });
+        for pred in &mut out.blocks[join].preds {
+            if *pred == b {
+                *pred = stub;
+                break;
+            }
+        }
+    }
+    Some(out)
+}
+
+
 pub(in crate::ShaderIr::IrCore) fn follow(copy: &FxMap<Value, Value>, mut v: Value) -> Value {
     while let Some(&c) = copy.get(&v) {
         v = c;

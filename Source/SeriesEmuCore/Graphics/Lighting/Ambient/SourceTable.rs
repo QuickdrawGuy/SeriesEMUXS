@@ -437,9 +437,17 @@ void clamp_reflect(uint3 at : SV_DispatchThreadID) {
 #ifdef AMBIENT_GUARD
     if (points[POINTS_READY].x > 0.0) {
 #endif
-        uint2 q = min(uint2((float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY)), uint2(PX - 1, PY - 1));
-        uint at0 = (q.y * PX + q.x) * 3;
-        float3 local_l = max(float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w), 0.0);
+        /*Bilinearly filter the 160x90 probe grid to match bound_light and avoid 16x16 blocky clamping seams.*/
+        float2 g = (float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        float3 local_l = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float2 b = float2(k & 1 ? f.x : 1.0 - f.x, k >> 1 ? f.y : 1.0 - f.y);
+            uint at0 = (q.y * PX + q.x) * 3;
+            local_l += (b.x * b.y) * max(float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w), 0.0);
+        }
         around = min(max(dot(local_l, LUMA), room_luma), room_luma * 2.0);
 #ifdef AMBIENT_GUARD
     }
@@ -482,9 +490,17 @@ void clamp_reflect_f32(uint3 at : SV_DispatchThreadID) {
 #ifdef AMBIENT_GUARD
     if (points[POINTS_READY].x > 0.0) {
 #endif
-        uint2 q = min(uint2((float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY)), uint2(PX - 1, PY - 1));
-        uint at0 = (q.y * PX + q.x) * 3;
-        float3 local_l = max(float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w), 0.0);
+        /*Bilinearly filter the 160x90 probe grid to match bound_light and avoid 16x16 blocky clamping seams.*/
+        float2 g = (float2(at.xy) + 0.5) / float2(w, h) * float2(PX, PY) - 0.5;
+        int2 g0 = int2(floor(g));
+        float2 f = g - float2(g0);
+        float3 local_l = 0;
+        for (int k = 0; k < 4; k++) {
+            int2 q = clamp(g0 + int2(k & 1, k >> 1), int2(0, 0), int2(PX, PY) - 1);
+            float2 b = float2(k & 1 ? f.x : 1.0 - f.x, k >> 1 ? f.y : 1.0 - f.y);
+            uint at0 = (q.y * PX + q.x) * 3;
+            local_l += (b.x * b.y) * max(float3(points[at0].w, points[at0 + 1].w, points[at0 + 2].w), 0.0);
+        }
         around = min(max(dot(local_l, LUMA), room_luma), room_luma * 2.0);
 #ifdef AMBIENT_GUARD
     }

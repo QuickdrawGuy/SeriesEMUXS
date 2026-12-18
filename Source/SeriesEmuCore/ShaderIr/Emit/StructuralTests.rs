@@ -12,3 +12,5 @@ mod Lds32kWave64OnWave32StaysWithin8192DwordsWithOwnBarriers;
 use self::Lds32kWave64OnWave32StaysWithin8192DwordsWithOwnBarriers::*;
 mod Pr638CubeArrayCmpGatherTbufferD16AndPixelLoopLimitValidate;
 mod IntelWaveLaneCountMinEmitsWaveSize32ForLdsAndWaveOps;
+
+mod ExplicitMipRounding;

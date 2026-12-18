@@ -43,6 +43,8 @@ pub use Shader::{LOOP_REPORT_ENTRIES, loop_report_read, loop_report_slot};
 #[cfg(test)]
 thread_local! {
 
+    pub(crate) static TEST_SAMPLE_ROUNDING_AMD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+
     pub(crate) static TEST_HW_RT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 
     pub(crate) static TEST_HW_RT_LIFT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };

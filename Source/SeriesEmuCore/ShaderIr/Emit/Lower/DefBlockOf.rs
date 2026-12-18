@@ -143,6 +143,7 @@ impl<'a> Lower<'a> {
                         .flatten();
                     let every = match &alike {
                         Some(a) => Some(a.all.clone()),
+                        None if group > 64 => all_group_blocks(p, x.st),
                         None => all_lane_blocks(x.st),
                     };
                     if let Some(all) = every {
@@ -456,6 +457,11 @@ impl<'a> Lower<'a> {
             meets: Vec::new(),
             every: if left_sites.is_empty() {
                 None
+            } else if matches!(
+                x.native.io,
+                StageIo::Cs(cs) if cs.threads.iter().product::<u32>() > 64
+            ) {
+                all_group_blocks(p, x.st)
             } else {
                 all_lane_blocks(x.st)
             },

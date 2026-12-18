@@ -1,0 +1,3017 @@
+{
+  "source_base": "1a6c9c8950cb96064371aa9f63697d9c706b0596",
+  "reviewed_shader_candidate": "6cf2661683665d65377983c6d862fa1e93bbc382",
+  "scope": "Clean PR2 validation source; separate uncommitted performance snapshot excluded and preserved separately. Older compatibility workarounds retained.",
+  "engine_files": {
+    ".gitignore": {
+      "mode": "100644",
+      "sha": "59d7bf68541c05760c0ab630c5136015ad19e0ac"
+    },
+    "Branding/SeriesEmu-logo.png": {
+      "mode": "100644",
+      "sha": "b42567e41973233184b17deb2641aaeb6780d7ad"
+    },
+    "Branding/SeriesEmu-logo.svg": {
+      "mode": "100644",
+      "sha": "7a2d0ad748b895d4d936420651a781ed39b10c1e"
+    },
+    "README.md": {
+      "mode": "100644",
+      "sha": "a64ea49a60dbd4ffab44a851dceeaa0af8d7a5f3"
+    },
+    "Source/Cargo.lock": {
+      "mode": "100644",
+      "sha": "438b81477a1f6b62e0feed39482c07f9fa231c45"
+    },
+    "Source/Cargo.toml": {
+      "mode": "100644",
+      "sha": "ce1c9db0db13b1498ddd88c010399913faf37839"
+    },
+    "Source/SeriesEmu/Build.rs": {
+      "mode": "100644",
+      "sha": "9c9558f01808b0dc6ef6002cf3ae4e02f5fa3000"
+    },
+    "Source/SeriesEmu/Cargo.toml": {
+      "mode": "100644",
+      "sha": "b3f77279e4d524e9f2e7ab503990f74d75d2e998"
+    },
+    "Source/SeriesEmu/CopyBack.rs": {
+      "mode": "100644",
+      "sha": "b25e11de045990cc10a30169f533154b42420c5c"
+    },
+    "Source/SeriesEmu/Dx12Abi.rs": {
+      "mode": "100644",
+      "sha": "3c71218c223c0f154584e4481213dad6024ca633"
+    },
+    "Source/SeriesEmu/HeapEvents.rs": {
+      "mode": "100644",
+      "sha": "9a93d58bd16a606dac33b032081d5dcee5368761"
+    },
+    "Source/SeriesEmu/HeapEvents/FlipRanges.rs": {
+      "mode": "100644",
+      "sha": "a691d2869edb9d2ffb1c22f40daa554bc2c41f9e"
+    },
+    "Source/SeriesEmu/HeapEvents/HeapEventsOps.rs": {
+      "mode": "100644",
+      "sha": "11b30e40aae387dd4416a64c0ee779fafe1db16d"
+    },
+    "Source/SeriesEmu/HeapEvents/MaterialBinding.rs": {
+      "mode": "100644",
+      "sha": "948095d0a148566434582a66828e5a10f99ee189"
+    },
+    "Source/SeriesEmu/Icon64.rgba": {
+      "mode": "100644",
+      "sha": "9672373e8954b25f870ecac5c785bcb9979d7541"
+    },
+    "Source/SeriesEmu/Icons.rs": {
+      "mode": "100644",
+      "sha": "6690a55a942e43d13e540ab824aa1ff225193706"
+    },
+    "Source/SeriesEmu/Icons/BuildShapeTag.rs": {
+      "mode": "100644",
+      "sha": "c8856bb7627b006704b4e64aaab281869e6b5fa4"
+    },
+    "Source/SeriesEmu/Icons/RebuildPcGfx.rs": {
+      "mode": "100644",
+      "sha": "64548933ac9c0eea5d3f03dcd65164309de2712b"
+    },
+    "Source/SeriesEmu/Launcher.rs": {
+      "mode": "100644",
+      "sha": "f54aff850375bc981e46e1241404ef7cef77a86f"
+    },
+    "Source/SeriesEmu/Launcher/DrawPrewarmModal.rs": {
+      "mode": "100644",
+      "sha": "27dfdb35fa177a1e2e2ed9e33be9dabf26396ecc"
+    },
+    "Source/SeriesEmu/Launcher/LaunchChoices.rs": {
+      "mode": "100644",
+      "sha": "427ff157b14f85c036eab3478e414bfd5c977573"
+    },
+    "Source/SeriesEmu/Launcher/LauncherAppMethods.rs": {
+      "mode": "100644",
+      "sha": "a20fa7bce928fa638fd35cb09788a86afe667d21"
+    },
+    "Source/SeriesEmu/Launcher/LauncherAppTraits.rs": {
+      "mode": "100644",
+      "sha": "0d6fc0037adbe9a17450fb48a7f563841e0124bc"
+    },
+    "Source/SeriesEmu/Main.rs": {
+      "mode": "100644",
+      "sha": "d0de338260b99c15dc153afdf2a83d9b97df5431"
+    },
+    "Source/SeriesEmu/Mips.rs": {
+      "mode": "100644",
+      "sha": "a090bb485d5d7267175d925bf034992dd5be0962"
+    },
+    "Source/SeriesEmu/Mips/AtMethods.rs": {
+      "mode": "100644",
+      "sha": "6efaa5614354577d1f462865e8e0e66410b44eb5"
+    },
+    "Source/SeriesEmu/Mips/Install.rs": {
+      "mode": "100644",
+      "sha": "29694fd3dc52f5efd8d6b0242b188bcc06561b1c"
+    },
+    "Source/SeriesEmu/Mips/ReadbackOnce.rs": {
+      "mode": "100644",
+      "sha": "4b774ebf50abc3a6cf137ceeb4dea2d194c0756f"
+    },
+    "Source/SeriesEmu/Mips/ResidencyUpdate.rs": {
+      "mode": "100644",
+      "sha": "ff9e230aa5033b42c66df1b52e18a15095934031"
+    },
+    "Source/SeriesEmu/Mips/RowsFromMemory.rs": {
+      "mode": "100644",
+      "sha": "9d09a8a89dcf95bbf2e8e6023e7b5647a3887b96"
+    },
+    "Source/SeriesEmu/Mips/WriteView.rs": {
+      "mode": "100644",
+      "sha": "bac5c05fd9d11b3c90a6f5fc2af0cf6214c3f192"
+    },
+    "Source/SeriesEmu/NvDrs.rs": {
+      "mode": "100644",
+      "sha": "eaa2418433446eadb1339cb9100c53a40b4911f4"
+    },
+    "Source/SeriesEmu/Patches.rs": {
+      "mode": "100644",
+      "sha": "c8cbdd4c739350903f998f361fcf975a376b4af9"
+    },
+    "Source/SeriesEmu/Patches/CapacitiesOps.rs": {
+      "mode": "100644",
+      "sha": "74a1bf5824a8853fa9b4154bd5ceb05f27a5de8b"
+    },
+    "Source/SeriesEmu/Patches/RainHeightRangeOps.rs": {
+      "mode": "100644",
+      "sha": "9fd79d0b53cbe6c1cc8b86a67fc2362c464a6b31"
+    },
+    "Source/SeriesEmu/Patches/ReadbackDest.rs": {
+      "mode": "100644",
+      "sha": "a87c506c727d9a5268a3d4b7da1e201d1b951d6e"
+    },
+    "Source/SeriesEmu/Patches/WcheapFinal.rs": {
+      "mode": "100644",
+      "sha": "a808c0baabc9b3203290a8110e42705b67c8da98"
+    },
+    "Source/SeriesEmu/Pieces.rs": {
+      "mode": "100644",
+      "sha": "fbcb6b3ccfcd65dccd45068dc8a92f07e9dc77bf"
+    },
+    "Source/SeriesEmu/SeriesEmu.ico": {
+      "mode": "100644",
+      "sha": "6d0e3cb10c2f4af0716b95464c0adec60de47c4e"
+    },
+    "Source/SeriesEmu/Session.rs": {
+      "mode": "100644",
+      "sha": "f923485a92bee7f5c86bda2de2554cc310eeb7bb"
+    },
+    "Source/SeriesEmu/ShaderBundle.bin": {
+      "mode": "100644",
+      "sha": "9d13a78580974d8e6faf8e7e209b589134313564"
+    },
+    "Source/SeriesEmu/Warmup.rs": {
+      "mode": "100644",
+      "sha": "10929a12668400f5749cb68696e50fc2499c2864"
+    },
+    "Source/SeriesEmu/Workers.rs": {
+      "mode": "100644",
+      "sha": "c9329205d600db7db5da1b6f945a46a2df6551e1"
+    },
+    "Source/SeriesEmu/Workers/PlaceOps.rs": {
+      "mode": "100644",
+      "sha": "9531798dad74afc12490344a23683179b99dd93c"
+    },
+    "Source/SeriesEmu/Workers/RecordingThreads.rs": {
+      "mode": "100644",
+      "sha": "e5ae7b581ed7c8fb25cf325f717e15161cd6c557"
+    },
+    "Source/SeriesEmuCore/Binary.rs": {
+      "mode": "100644",
+      "sha": "1285c8a90d71af7709f5452fb772665d136c1e2c"
+    },
+    "Source/SeriesEmuCore/Binary/Image.rs": {
+      "mode": "100644",
+      "sha": "40c98126cfcaa1b2718a825f5a7e3a329997e499"
+    },
+    "Source/SeriesEmuCore/Binary/ImpLib.rs": {
+      "mode": "100644",
+      "sha": "7292ec5f6067e722bed4fd10b9ea9f6c7108d537"
+    },
+    "Source/SeriesEmuCore/Binary/Layout.rs": {
+      "mode": "100644",
+      "sha": "ba717fe18238a07ca1b5abd3c6591bacf0f9800d"
+    },
+    "Source/SeriesEmuCore/Build.rs": {
+      "mode": "100644",
+      "sha": "9561ae066a4451b95d9b6f5f1855ad53057cdba7"
+    },
+    "Source/SeriesEmuCore/Cargo.toml": {
+      "mode": "100644",
+      "sha": "f63e7c5d6b33457327d58a521821c85333383bb5"
+    },
+    "Source/SeriesEmuCore/Codecs.rs": {
+      "mode": "100644",
+      "sha": "2984cd10478779fb0d7c383a87920352a45b0fe9"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack.rs": {
+      "mode": "100644",
+      "sha": "059455ff45a70140687a44f168d5f4ae88095dd2"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Bc6.rs": {
+      "mode": "100644",
+      "sha": "4f2c664571c1906c1760071facbb12eedaf15de3"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast.rs": {
+      "mode": "100644",
+      "sha": "c25db6f811ef7c3e4ca14300c904948cb41b4055"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/Avx2.rs": {
+      "mode": "100644",
+      "sha": "8290415f3766b3211c50743262968a7f860abfde"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/Avx2/Tests.rs": {
+      "mode": "100644",
+      "sha": "2a8199cbf5cca1e2d12ce127174ca1208182d46f"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/Bc2Tables.rs": {
+      "mode": "100644",
+      "sha": "51603d33d51513ed2fe2ac7c5576c5ae1e044dd9"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/LanesStrip.rs": {
+      "mode": "100644",
+      "sha": "7b1b7b43c2dd870188bbaf2d8af2225a00e9ac92"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/ReconstructBc6Strip.rs": {
+      "mode": "100644",
+      "sha": "9a30f420eaa6e0223e05263469f5c6894a40306e"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/ReconstructBc7Strip.rs": {
+      "mode": "100644",
+      "sha": "7416f36b30e8582a7f4ba92b8932ee18a913da21"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/RunStripPipeline.rs": {
+      "mode": "100644",
+      "sha": "bbe080b4d6943444b140b0fe062922ca59282731"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/Fast/TablesMethods.rs": {
+      "mode": "100644",
+      "sha": "728b00a4c5774d8a24d75ee95aab8ba494f20d88"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPack/TablesMethods.rs": {
+      "mode": "100644",
+      "sha": "e2186af6d15699f91cca25cab05c42c4e5a49aee"
+    },
+    "Source/SeriesEmuCore/Codecs/BcPackTables.bin": {
+      "mode": "100644",
+      "sha": "1e548501764588b06e2ed47aa7fed263cd797f3b"
+    },
+    "Source/SeriesEmuCore/Codecs/Gfx.rs": {
+      "mode": "100644",
+      "sha": "6f4c6ad9fc63fa5c27d3ccff00f0495857fd88ae"
+    },
+    "Source/SeriesEmuCore/Codecs/Gfx/Tests.rs": {
+      "mode": "100644",
+      "sha": "5c3295c521ff215aa48f03ad73d33ac4ba530b52"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture.rs": {
+      "mode": "100644",
+      "sha": "7e82f50803928d5dfdc2b3295dd9f0731981502f"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/New.rs": {
+      "mode": "100644",
+      "sha": "9c292ca561aefa9002cb9872672c8a5c47f58b76"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/SwizzleTableMethods.rs": {
+      "mode": "100644",
+      "sha": "fb5ccf01fcebe77f411b338bfb1453199bc7befd"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/Tests.rs": {
+      "mode": "100644",
+      "sha": "4b0129a87c77cb22cbdaee38b04f30d470d43a62"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/Tests/CheckAgainstReference.rs": {
+      "mode": "100644",
+      "sha": "3d5dba3c95afc5b78bee3673d5ecebad26b329c9"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/Tests/ReferenceWalk.rs": {
+      "mode": "100644",
+      "sha": "62281c912eaddf4756266c0d1418c89bf2579dbb"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/TextureMethods.rs": {
+      "mode": "100644",
+      "sha": "c176808ea7e3b6cd0fbd2912d35f4ac53f6341e5"
+    },
+    "Source/SeriesEmuCore/Codecs/Texture/Walk.rs": {
+      "mode": "100644",
+      "sha": "358296e1faea1772a2bdeef5ea477279aa4aeac9"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec.rs": {
+      "mode": "100644",
+      "sha": "16941fc16ca92342a2e62db9acbdef9320966449"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/New.rs": {
+      "mode": "100644",
+      "sha": "30d446c7bdac56778881392670d8ab312ca8ffb7"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/RotationsMethods.rs": {
+      "mode": "100644",
+      "sha": "3426c48dc26020e5e95384c512fa205215a54914"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Subframe.rs": {
+      "mode": "100644",
+      "sha": "ee5c5d0b7c89d890476ee3b80c40794897d110bf"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tables.rs": {
+      "mode": "100644",
+      "sha": "699b23ed5ab1698b4d689ae7de2d8f1079107294"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tables/Coef1Table.rs": {
+      "mode": "100644",
+      "sha": "07bf2fc57c72e576063f64188c22a2e646151db7"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tables/Vec2Table.rs": {
+      "mode": "100644",
+      "sha": "0b19cad2332bccbb5fc8bf3847fa7ed4bfb5004d"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tests.rs": {
+      "mode": "100644",
+      "sha": "b99b0bfe126070ddf7b53d7eb18b86eca5962df9"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tests/NoisePacketsWalkAndDecode.rs": {
+      "mode": "100644",
+      "sha": "58b5b238ba56945088e4b7d6331d32f65abf16ff"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/Tests/XmaThroughput.rs": {
+      "mode": "100644",
+      "sha": "236311079ebd2647373d387ce669d8cb112de2cd"
+    },
+    "Source/SeriesEmuCore/Codecs/XmaCodec/VlcMethods.rs": {
+      "mode": "100644",
+      "sha": "f589f72de604dfc4a89b612bd19def6fe9813e51"
+    },
+    "Source/SeriesEmuCore/D3D12MA/D3D12MemAlloc.cpp": {
+      "mode": "100644",
+      "sha": "9439038d02a5a732f455d5d33d8780680a2786f0"
+    },
+    "Source/SeriesEmuCore/D3D12MA/D3D12MemAlloc.h": {
+      "mode": "100644",
+      "sha": "353a8498e38fab749ae8608eba71d7d0455b1ed4"
+    },
+    "Source/SeriesEmuCore/D3D12MA/Shim.cpp": {
+      "mode": "100644",
+      "sha": "cc0f4fd05d0cca2251f8dfe3a3ff49c74fbcfe44"
+    },
+    "Source/SeriesEmuCore/Execution.rs": {
+      "mode": "100644",
+      "sha": "adb5d6dbc8cb66abd0509562a625406785f7c03b"
+    },
+    "Source/SeriesEmuCore/Execution/After.rs": {
+      "mode": "100644",
+      "sha": "d2dcce06f77811885d0d97a33442a0c57a1039c3"
+    },
+    "Source/SeriesEmuCore/Execution/CallHook.rs": {
+      "mode": "100644",
+      "sha": "69b7bd541ee310aa69be57663e610efcb55e5c4c"
+    },
+    "Source/SeriesEmuCore/Execution/CallHook/Tests.rs": {
+      "mode": "100644",
+      "sha": "0d7e0f7a699a7e3bb3d2b4984c3c02111add2f46"
+    },
+    "Source/SeriesEmuCore/Execution/ConsoleInsn.rs": {
+      "mode": "100644",
+      "sha": "33f2160dbc2e91e42a6313de46af7dbbbc91269a"
+    },
+    "Source/SeriesEmuCore/Execution/ConsoleInsn/Tests.rs": {
+      "mode": "100644",
+      "sha": "3e5c120756d92749f5abcef0f8da3cbe1254cec1"
+    },
+    "Source/SeriesEmuCore/Execution/Crash.rs": {
+      "mode": "100644",
+      "sha": "e510a89587690bc8036f0e138241ade84023d0af"
+    },
+    "Source/SeriesEmuCore/Execution/Detour.rs": {
+      "mode": "100644",
+      "sha": "a71a81562cbb4f6adf0ae1d71c6a31b6802463b2"
+    },
+    "Source/SeriesEmuCore/Execution/Hooks.rs": {
+      "mode": "100644",
+      "sha": "a9374026271d7bc87f992c3f69060c311343de53"
+    },
+    "Source/SeriesEmuCore/Execution/Prepare.rs": {
+      "mode": "100644",
+      "sha": "6ee0877242d6997aef2c08b80740f1df1a010127"
+    },
+    "Source/SeriesEmuCore/Execution/Relocate.rs": {
+      "mode": "100644",
+      "sha": "92f7de8cc173ce8a90b57f6c2a409ce1d71a917a"
+    },
+    "Source/SeriesEmuCore/Execution/Replay.rs": {
+      "mode": "100644",
+      "sha": "fa02530b4b163ae1e856079e9e4ded8473ed8836"
+    },
+    "Source/SeriesEmuCore/Execution/Resolve.rs": {
+      "mode": "100644",
+      "sha": "fe06297912ede83fdd9617a7f0eb3a4f5ad77470"
+    },
+    "Source/SeriesEmuCore/Execution/Stacks.rs": {
+      "mode": "100644",
+      "sha": "0b93b4d227d033d23029536f9b9cd6ecf3b10cd8"
+    },
+    "Source/SeriesEmuCore/Execution/Threads.rs": {
+      "mode": "100644",
+      "sha": "9ff01810b02d96044427c2a045d410d371841acd"
+    },
+    "Source/SeriesEmuCore/Execution/Threads/Tests.rs": {
+      "mode": "100644",
+      "sha": "42eac0057ea3b519948428007d3f8e41781b968e"
+    },
+    "Source/SeriesEmuCore/Execution/Thunks.rs": {
+      "mode": "100644",
+      "sha": "85d21069c195fbb7e8dbeddebb39e6d6fec1cdd7"
+    },
+    "Source/SeriesEmuCore/Execution/Tls.rs": {
+      "mode": "100644",
+      "sha": "37e7afdfdea756d3f5a1e13384c4c3d3aa85a848"
+    },
+    "Source/SeriesEmuCore/Execution/Windows.rs": {
+      "mode": "100644",
+      "sha": "1c9a524cb4a3ee8a8af74660c1383cbee837db9d"
+    },
+    "Source/SeriesEmuCore/Execution/Windows/SlotTests.rs": {
+      "mode": "100644",
+      "sha": "01eebeb0e59daa9cd6abcb52af756cbeac6b06eb"
+    },
+    "Source/SeriesEmuCore/Graphics.rs": {
+      "mode": "100644",
+      "sha": "195a1a1e74b6c4345b96daa59c3673fe7e9b6097"
+    },
+    "Source/SeriesEmuCore/Graphics/ComObjects.rs": {
+      "mode": "100644",
+      "sha": "67df648462e904354e4977532846107f10f4b35e"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands.rs": {
+      "mode": "100644",
+      "sha": "b79496d163a7839297779d9c45ad13290ce018f7"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Barriers.rs": {
+      "mode": "100644",
+      "sha": "0a4859537dfba18da65333c3f33398c7e7d7a1d4"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Barriers/ReadMethods.rs": {
+      "mode": "100644",
+      "sha": "bfad6a81a7c6a36a6aba9e10ef03930080ec3b14"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Barriers/ReadOps.rs": {
+      "mode": "100644",
+      "sha": "9c97007c90607cfe772efbe058584dc8d635fe44"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Barriers/Tests.rs": {
+      "mode": "100644",
+      "sha": "4fd3032f3478dc36e876814ce9248af287321cf2"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/CopyBack.rs": {
+      "mode": "100644",
+      "sha": "7e226db4841428ebd1e3ea1ce0405cebab376944"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/CopyBack/Buffers.rs": {
+      "mode": "100644",
+      "sha": "d3d465d91fcbbec28721411f92eeb7ca622dfb49"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/CopyBack/Readbacks.rs": {
+      "mode": "100644",
+      "sha": "17ce105a5179541bd16ee88379fc6ee9d34151bf"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw.rs": {
+      "mode": "100644",
+      "sha": "6b411fe03d16beb93a6a4fc2f9c3350ce0bb0491"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/AmbientWith.rs": {
+      "mode": "100644",
+      "sha": "a7506f6f03a29a5d2938cac453b0377c4d609496"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/BindOps.rs": {
+      "mode": "100644",
+      "sha": "a60a0309f8c9cd20762ae62644ccaba0f4db3426"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/FindTableEntry.rs": {
+      "mode": "100644",
+      "sha": "d3b2ce00e56b6e4d2e2e85e8a36399c118c25165"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/HeapBuffers.rs": {
+      "mode": "100644",
+      "sha": "72a36a5ebb9d1111f7d9277ef0ed05bc999d1190"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/ListEntryInner.rs": {
+      "mode": "100644",
+      "sha": "608d8845310d75e5e267e0844ad7f2e32ebb4f3a"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/Readable.rs": {
+      "mode": "100644",
+      "sha": "3ab9d1313d8249206f0454974b77035c734ffc9c"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/ReflectAmbientTests.rs": {
+      "mode": "100644",
+      "sha": "8a30f2e51cfaa8f43be7acb47f70a10180179043"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/ResetOps.rs": {
+      "mode": "100644",
+      "sha": "fff08007a8d98b5a221069a7db00cd4156d83c49"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/SentMethods.rs": {
+      "mode": "100644",
+      "sha": "6adbb1fdff7c4addb1ed0d6a094ce717b61c69e2"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/SetAgain.rs": {
+      "mode": "100644",
+      "sha": "5af47d9d02219f65d033addeacf1dd0587c56083"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/StageLists.rs": {
+      "mode": "100644",
+      "sha": "3964a0f32c36d95646a2d2c3af2f7368e4c84f30"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/Stand.rs": {
+      "mode": "100644",
+      "sha": "be37979850c230f80852e727387ae002f5d8901a"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/StateDefs.rs": {
+      "mode": "100644",
+      "sha": "63917481a867fecfeefeaf9a7b4f436bb7725931"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/StateMethods.rs": {
+      "mode": "100644",
+      "sha": "6bca3f76bc339b20513d556f939ee6827619a34f"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Draw/TableConstants.rs": {
+      "mode": "100644",
+      "sha": "63e0d52017f1932d456c22856c53fe7b02b977df"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Fence.rs": {
+      "mode": "100644",
+      "sha": "c60ef3951eaf8512d6e071b62318ec2cea142098"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/FillClose.rs": {
+      "mode": "100644",
+      "sha": "82124410fc81422d0e8755cb0c873dfc2bfc292b"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Halves.rs": {
+      "mode": "100644",
+      "sha": "de7e49cf80748918fcf3e3e374373298881c316c"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Indirect.rs": {
+      "mode": "100644",
+      "sha": "837acb2d9ff502c5d6104800dcb0a4120179506a"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Indirect/RecordClampAt.rs": {
+      "mode": "100644",
+      "sha": "a9b7bc233c01c3186bae619211a98e88b1688627"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Indirect/SourceTable.rs": {
+      "mode": "100644",
+      "sha": "c4223d20427e8a2e99da4a9107bf83f2f5d27af3"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List.rs": {
+      "mode": "100644",
+      "sha": "2a3ad7e173c92faa7c7650c87454ff179b3d2cbf"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/CopyOwned.rs": {
+      "mode": "100644",
+      "sha": "46bd4a05c7de48301cacafd5f870764eb758adc2"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/CopyResourceOps.rs": {
+      "mode": "100644",
+      "sha": "0bc3fa6beba848a8b4a9055ca0c3d68330796c98"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/CopyTextureRegionOps.rs": {
+      "mode": "100644",
+      "sha": "2e9cf8d58500bacb3d2451f3a03ab6aca0833266"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/DetachParts.rs": {
+      "mode": "100644",
+      "sha": "165d9c7e33fb184d53cd95626d24c45ed4bba4d1"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/ListTable.rs": {
+      "mode": "100644",
+      "sha": "42b3ece94c044f5baf6e53fe0e829a1b41497521"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/MethodsTable.rs": {
+      "mode": "100644",
+      "sha": "b13784a6ebf2d70a143fe2cac71015697f6e1479"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/State.rs": {
+      "mode": "100644",
+      "sha": "c82e665efc7055a26f61c108d306393de74b5f92"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/List/Tests.rs": {
+      "mode": "100644",
+      "sha": "ec928578b6da0c77d7740e271e52dcdbc203c88d"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Made.rs": {
+      "mode": "100644",
+      "sha": "e5b76124680397e16717c826a3dc3077ce545ed9"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/OneMaker.rs": {
+      "mode": "100644",
+      "sha": "31f98a6e6dd34dca75d1cc3998bf97170164a3bd"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Planes.rs": {
+      "mode": "100644",
+      "sha": "134f11f8ea524363c75dd18b8a0a0aca7c9190c0"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Primitive.rs": {
+      "mode": "100644",
+      "sha": "8256c0d3796c0aa354c38f30bc81024aaa5e786b"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Query.rs": {
+      "mode": "100644",
+      "sha": "0f0fb9997857679d5dafea4c2144d47cba88c170"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Queue.rs": {
+      "mode": "100644",
+      "sha": "0dd695d78278a6c9fec79a7dfb4a95aa5f6dd60a"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Queue/DrainHeld.rs": {
+      "mode": "100644",
+      "sha": "d1f8e2e9544aca1d1dafc01ee84a3333db57d888"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Queue/PresentNowOps.rs": {
+      "mode": "100644",
+      "sha": "d53d6478b016f9299558bf4f67d983f56eff89c4"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Queue/SubmitCut.rs": {
+      "mode": "100644",
+      "sha": "de5118b9766d6f32cffb8989932d5a6dbfd2dc92"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Queues.rs": {
+      "mode": "100644",
+      "sha": "db1842adc730876c5664337b33486ba4a0846143"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/RenderFast.rs": {
+      "mode": "100644",
+      "sha": "efd816732d025f12f47029a20992c8435e145152"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/Stall.rs": {
+      "mode": "100644",
+      "sha": "01f92b4d5bd2377268441d7b5891c7dab620ca7b"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/SubmitZones.rs": {
+      "mode": "100644",
+      "sha": "dca7446beead91695a3fe6a374c83bfd7122f139"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/TableFill.rs": {
+      "mode": "100644",
+      "sha": "5595f539d049037da3b6f2282d85b6254d731ba5"
+    },
+    "Source/SeriesEmuCore/Graphics/Commands/VmCalls.rs": {
+      "mode": "100644",
+      "sha": "476a71fb68ed8ece4343dda6e3e0855c0d4d5936"
+    },
+    "Source/SeriesEmuCore/Graphics/ConsoleModel.rs": {
+      "mode": "100644",
+      "sha": "70e242726eeda864e908f925376715f059a4eb95"
+    },
+    "Source/SeriesEmuCore/Graphics/Device.rs": {
+      "mode": "100644",
+      "sha": "948fb6668ab5ca05f8529a92decf39365a3f93a5"
+    },
+    "Source/SeriesEmuCore/Graphics/Device/CheckFeatureSupportOps.rs": {
+      "mode": "100644",
+      "sha": "949b5d265428fa94584b5cef4e298a5eb1ae5434"
+    },
+    "Source/SeriesEmuCore/Graphics/Device/CreateHostDevice.rs": {
+      "mode": "100644",
+      "sha": "cf87296ceb4bec4f96c2956c5cc42134aa4d4812"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics.rs": {
+      "mode": "100644",
+      "sha": "4f947b6db2f528183f7f651f655b6a87d71cd984"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/AskWhy.rs": {
+      "mode": "100644",
+      "sha": "2c5347746e2357458888f2993f3d19b91a432093"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Capture.rs": {
+      "mode": "100644",
+      "sha": "936c4587015821461b01da0bb939e4280802e318"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/CpuCost.rs": {
+      "mode": "100644",
+      "sha": "1ab57dda2b35744295f1b4e562a983543bae4708"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Pix.rs": {
+      "mode": "100644",
+      "sha": "1fe06e59f8a5e2660b48e1bfb210fe9b273f4121"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Watch.rs": {
+      "mode": "100644",
+      "sha": "806205b2745a0b2ed2db6aed994a9f1c326d7c21"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Watch/GuardViewLocked.rs": {
+      "mode": "100644",
+      "sha": "a8a5aba2bd6e2aa3fe2acbbda716badfb6cb2afa"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Watch/InstallGap.rs": {
+      "mode": "100644",
+      "sha": "9b24038974ab44150affe81f3c4c66eada5951ec"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Watch/Tests.rs": {
+      "mode": "100644",
+      "sha": "49b7db44493b89978f825838d1f266ceef9065b9"
+    },
+    "Source/SeriesEmuCore/Graphics/Diagnostics/Watch/WritesOps.rs": {
+      "mode": "100644",
+      "sha": "b131f36171ad898552fd5d212519fd4094e5f5b6"
+    },
+    "Source/SeriesEmuCore/Graphics/Host.rs": {
+      "mode": "100644",
+      "sha": "dfe45a56f2a2df74403380423096abfc0399cf26"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/BehindFetch.rs": {
+      "mode": "100644",
+      "sha": "3752ea2ba7ad1c3151fe21a9ebce03488f2b9fec"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CardBeforeOps.rs": {
+      "mode": "100644",
+      "sha": "e3af5cabcbc003c4f284ec4b74bc05b5eaf3e04f"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CardConstantsAt.rs": {
+      "mode": "100644",
+      "sha": "29507acc9a3b231182807fcc3174f5736b45e6b6"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CardReady.rs": {
+      "mode": "100644",
+      "sha": "6988daf8faa38b71cf4875ae49d6e4dc9c7d2711"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CloseOps.rs": {
+      "mode": "100644",
+      "sha": "cc7a393cf3049a7121cfe8a2eec91401251d5aec"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CompareRingMethods.rs": {
+      "mode": "100644",
+      "sha": "605ce104e48d663cc3e55f9e16d7cd26f9e1c99d"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CopyRuns.rs": {
+      "mode": "100644",
+      "sha": "9447717859eda3c984ab8c068154025ee314d3e1"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CopySend.rs": {
+      "mode": "100644",
+      "sha": "a1d6e6265d3efef34fdb406412b9d69b04bece4b"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/CreateOps.rs": {
+      "mode": "100644",
+      "sha": "342a52c2823b105e6d9427d8a7685436a74e11d0"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/DeferredMethods.rs": {
+      "mode": "100644",
+      "sha": "44e5bdae2546a85537d1790c33f89ad511e67ee6"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/DropGraveMethods.rs": {
+      "mode": "100644",
+      "sha": "d08be900b639484522899fc7de97110e7d4532ff"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/HoldCopy.rs": {
+      "mode": "100644",
+      "sha": "2632ecad0043a93994a93237f0d1db0e895ec76d"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/HostMethods.rs": {
+      "mode": "100644",
+      "sha": "da86778135d5feac35584ea733216364fa2da71c"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/HostMethodsOps.rs": {
+      "mode": "100644",
+      "sha": "4c966d243b6bae29e1dde90da81ee466de55694c"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/HostMethodsSteps.rs": {
+      "mode": "100644",
+      "sha": "33fd22ef9013eeed96234566f7cb5adc6e5b0b8d"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/LateLine.rs": {
+      "mode": "100644",
+      "sha": "fd7359f7fd44418ca9f6d969298620ea8669e656"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/MeshShaders.rs": {
+      "mode": "100644",
+      "sha": "86a79f85ac84841f01d561b622889fd0a616678c"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/MeterMethods.rs": {
+      "mode": "100644",
+      "sha": "ab11b5a81d72454a6b2daa8182c8dbf03bdf193f"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/PlanCardOrder.rs": {
+      "mode": "100644",
+      "sha": "9c89d780acc728ee52641601ed65839526ead379"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/ReadNow.rs": {
+      "mode": "100644",
+      "sha": "c95d1979cd27f8b774a88386eb9e361c393b2376"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/RecordTwinCopy.rs": {
+      "mode": "100644",
+      "sha": "44345b8657a4eb445597e6d3f7d1891d6a9560e5"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/RelayLandOps.rs": {
+      "mode": "100644",
+      "sha": "bc77a7f11ea80d808766be3bbac679482fc6da8c"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/RemovalData.rs": {
+      "mode": "100644",
+      "sha": "60d36c93c94416cfcd9dfeaa1d97d96c3e8385e6"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/SendPrep.rs": {
+      "mode": "100644",
+      "sha": "f519c12d51833cdae77611a5767d623217128a1e"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/Submit.rs": {
+      "mode": "100644",
+      "sha": "fc50c683b9b96648117bc42a624ea4b3ee9b9d4f"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/SwitchBorderless.rs": {
+      "mode": "100644",
+      "sha": "e7ac8a46ac9bc6fb717031afe19942f9966c8b13"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/Tests.rs": {
+      "mode": "100644",
+      "sha": "e8ef9508aff2b68a53e3190c6907ddea12aad66d"
+    },
+    "Source/SeriesEmuCore/Graphics/Host/TouchMethods.rs": {
+      "mode": "100644",
+      "sha": "a5e43e4896c314d854dfaf9a3d8b6e7cac9eff23"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting.rs": {
+      "mode": "100644",
+      "sha": "c3ec1ac217ac13fb9d79aeb93171ff40c81d571e"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient.rs": {
+      "mode": "100644",
+      "sha": "a309d4dc9bd10049cbff1eaab4ef3d08cb7b9dc4"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/AfterWith.rs": {
+      "mode": "100644",
+      "sha": "b1b567241c50c9405391ac072758d2b7f072080f"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/AmbientFilter.rs": {
+      "mode": "100644",
+      "sha": "740cceed0353f90599aa465d9a0b873ed107f0df"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/AmbientState.rs": {
+      "mode": "100644",
+      "sha": "f6f11837d9c7e401ead3cb77dea9113cb1de7bef"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/GatherPass.rs": {
+      "mode": "100644",
+      "sha": "41b48bf8cd75cce46be5868e88914cab5ab84707"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/RtShadowHashesTable.rs": {
+      "mode": "100644",
+      "sha": "bbab0c6f475d7c84da31950543fc3fa1d1b9a921"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/SourceTable.rs": {
+      "mode": "100644",
+      "sha": "4a2ec47cd1afdb06f2a2ed249bef3bd807eaeb3d"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Ambient/Tests.rs": {
+      "mode": "100644",
+      "sha": "6a9be09bb682c6ae314d3139345e514809107987"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Bvh.rs": {
+      "mode": "100644",
+      "sha": "ebed8b6907de60d6705008bbe1b3458b7282085f"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing.rs": {
+      "mode": "100644",
+      "sha": "c1ebde9f626b5d272e22ff7227e95fe3335b142d"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/CopiedOps.rs": {
+      "mode": "100644",
+      "sha": "0259a31eaedd1d478d6b7d5cb6a2d943f507875a"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/CopyTable.rs": {
+      "mode": "100644",
+      "sha": "cdeb2c0a786ee74b887e80c588033b63277117d1"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/GeometryOps.rs": {
+      "mode": "100644",
+      "sha": "d405653c14b977569390137a10316f5b84e1af8b"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/GiveSizes.rs": {
+      "mode": "100644",
+      "sha": "938e7b4effec3854c77c90c2727d09549e0be3c8"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/HeapStructures.rs": {
+      "mode": "100644",
+      "sha": "e46882b6a4572cfe33b542b60ec66cea9cb9f678"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/LiveOps.rs": {
+      "mode": "100644",
+      "sha": "97f827b3455d6bbe2dc8acf5d612093bcbd3661a"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/MakeReady.rs": {
+      "mode": "100644",
+      "sha": "9ea767aee3d252b89a9da46f0832863a9b395ddb"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/RayTracing/RecordJobs.rs": {
+      "mode": "100644",
+      "sha": "54cabf8443915123de9c2d9cdde099cd27d1c0df"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow.rs": {
+      "mode": "100644",
+      "sha": "633ae62056e70e7d1071a316eccbcaff2850a613"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/CommonPrefixAvx2.rs": {
+      "mode": "100644",
+      "sha": "c8c8c9657ee6a37a6c60b19c5864d02b4f836fe5"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/CutOps.rs": {
+      "mode": "100644",
+      "sha": "6b4e9237c6addda7a7b995516a0383893ced7b0b"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/FindPieces.rs": {
+      "mode": "100644",
+      "sha": "1214239b4318425e4fe52e3816cdde8db004265d"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/GpuOps.rs": {
+      "mode": "100644",
+      "sha": "594bfb513096e708bd7516353cff4e0d573e8ea0"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/Lookup.rs": {
+      "mode": "100644",
+      "sha": "ad7787d44da321b9ff9399f0b53f44f791328ebd"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/OwnedUploadHeld.rs": {
+      "mode": "100644",
+      "sha": "1979142fa07066dc95289f24eae10ebc41f4eacc"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/RelayCompared.rs": {
+      "mode": "100644",
+      "sha": "127478f1c52c9bad3d80ac909b9d638b1a6aa39d"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/ShadowDefs.rs": {
+      "mode": "100644",
+      "sha": "43c2fa1c1cf19db43accced6f81f60fb5401ebbd"
+    },
+    "Source/SeriesEmuCore/Graphics/Lighting/Shadow/Tests.rs": {
+      "mode": "100644",
+      "sha": "262382c6ede8cd9fc0fb4587074ab5b03909ef4b"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement.rs": {
+      "mode": "100644",
+      "sha": "4029e7cf76e68619b2aa7c7512e77d2f37fc6701"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Allocators.rs": {
+      "mode": "100644",
+      "sha": "fa19335671e5724ede28f3d6a183e2b7cc2d780b"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/BufferObjects.rs": {
+      "mode": "100644",
+      "sha": "ad42d588010d3f03e7a4a413dc3d737b7ea2f99a"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/ByteViews.rs": {
+      "mode": "100644",
+      "sha": "8baf21c7ef84380d826161268d180b7495eda2bf"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardMemory.rs": {
+      "mode": "100644",
+      "sha": "f67308fc4d4554930f3b498732dd0aca9f1ae4ef"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardMemory/Tests.rs": {
+      "mode": "100644",
+      "sha": "ae6bdb2deb3d0d99d1ba29831687f7b97f8c82c8"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardZones.rs": {
+      "mode": "100644",
+      "sha": "86a45243849c4c7889a8d4015ae7e88dfe8e91f1"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardZones/ReportOps.rs": {
+      "mode": "100644",
+      "sha": "34cb570c4528f3a6cd2194b8e121dd17899ece31"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CardZones/StampsOps.rs": {
+      "mode": "100644",
+      "sha": "2799da9c9628a0e3f433dc2448e71e1500d54223"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CopyStream.rs": {
+      "mode": "100644",
+      "sha": "ca05ab4fc5e35e5eabea81ed6d67540882a1be15"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/CopyStream/Tests.rs": {
+      "mode": "100644",
+      "sha": "b0ecbcd94e0e57e0f81b8a6c1cf40326b1bc2cbb"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/HeapFeed.rs": {
+      "mode": "100644",
+      "sha": "255ef160308de18c6aa3fc24f4817c1ef4f929fc"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/HeapFeed/MergePlan.rs": {
+      "mode": "100644",
+      "sha": "d974057a517d2b5c94f6ee8dcf4662d82d9573db"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/HeapFeed/WrittenOps.rs": {
+      "mode": "100644",
+      "sha": "101fef7585d3bff4b51f8b654a289004fb1c1b33"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Heaps.rs": {
+      "mode": "100644",
+      "sha": "a0aa4a0a4c423467fdffc150dbb222d43b870462"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/HostMemory.rs": {
+      "mode": "100644",
+      "sha": "a147851e18178b251928ef013523a55470154922"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Memory.rs": {
+      "mode": "100644",
+      "sha": "3c65fab1851527365acc78d4dcc834fde383929e"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/OwnedSlab.rs": {
+      "mode": "100644",
+      "sha": "4ceabe061c80c5b6adbe0e667042d297bde6eabe"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/OwnedSlab/Tests.rs": {
+      "mode": "100644",
+      "sha": "da173f3219959b47741883d47455c9521d1cd15c"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Pager.rs": {
+      "mode": "100644",
+      "sha": "f3a20e5cfa0a3dfaec39ffa9079a66bc207d9fa3"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Pager/LineOps.rs": {
+      "mode": "100644",
+      "sha": "fd82d25f4d27474eeb7b28c60d30a055c052acce"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Pager/LowerBudget.rs": {
+      "mode": "100644",
+      "sha": "43c98593b903ab192fba56b1a7a1363f0720099b"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Pager/StateMethods.rs": {
+      "mode": "100644",
+      "sha": "6e57a9959c6c46db418bc900c607b8b693841eb4"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/PoolHeap.rs": {
+      "mode": "100644",
+      "sha": "5d25047d603b1844ef8d0a7024e87dfae6ff74e5"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Regions.rs": {
+      "mode": "100644",
+      "sha": "83944e66e420b44fbb0c79ef4550d86991eb34ef"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Regions/Log.rs": {
+      "mode": "100644",
+      "sha": "ebf031755f73b5520296f0511bfd8e5a855f91eb"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Regions/OwnOps.rs": {
+      "mode": "100644",
+      "sha": "ead659fe3c8f4471ce3129fd521ea8bc75292f41"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Regions/Tests.rs": {
+      "mode": "100644",
+      "sha": "9d19efc0895155edcfeb22d0e393416b760ba346"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Residency.rs": {
+      "mode": "100644",
+      "sha": "3d26576df8a087169d1ed2de257b09a8d4d4d73f"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Residency/Tests.rs": {
+      "mode": "100644",
+      "sha": "67a6db577cb0ebd56ea872e0be26c7d13fb0fe55"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/SafeCopy.rs": {
+      "mode": "100644",
+      "sha": "1e951ab9955ee6e831c8ed1aed8279a2f1550aa3"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/SlotFree.rs": {
+      "mode": "100644",
+      "sha": "bfb720ed2305b48add479dd44476a64033b610c4"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Sparse.rs": {
+      "mode": "100644",
+      "sha": "3c4206c0c3236aec79fcf4c9d9555825c44259a2"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Sparse/SendOps.rs": {
+      "mode": "100644",
+      "sha": "7ff2209306bd8c292c4ae567ffa532462500e407"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Sparse/SparseMethods.rs": {
+      "mode": "100644",
+      "sha": "785acb596be589db11f42ec315a4e120edc4fa6d"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Staging.rs": {
+      "mode": "100644",
+      "sha": "0ba04c6c4e2729f2548755461aa7382b8e705275"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Streamed.rs": {
+      "mode": "100644",
+      "sha": "9cba81443b1176bfdb52a7b7380c0823284110a5"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/TextureHeap.rs": {
+      "mode": "100644",
+      "sha": "ba234541356454ea2fac4666900ea5c9064eaba2"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Uma.rs": {
+      "mode": "100644",
+      "sha": "f0814eec09527f6fa9075c90c06c1de516cfe68b"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Wcdemand.rs": {
+      "mode": "100644",
+      "sha": "44ccfb08d949d17de12f5560ae0dc790f74f1781"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Wcheap.rs": {
+      "mode": "100644",
+      "sha": "f0f1c3d922752c80e7c64c4205801ce2c4c369e1"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Wcheap/Registering.rs": {
+      "mode": "100644",
+      "sha": "6cb01453d61574ef9ed8132f4ea3835c3a53c328"
+    },
+    "Source/SeriesEmuCore/Graphics/MemoryManagement/Wcheap/Unlocking.rs": {
+      "mode": "100644",
+      "sha": "54d7e97e0ec368f24b1041cd55d5412aa4889eee"
+    },
+    "Source/SeriesEmuCore/Graphics/Mvfg.hlsl": {
+      "mode": "100644",
+      "sha": "036e78317b4ba85348d432e45c9dd2021d979abf"
+    },
+    "Source/SeriesEmuCore/Graphics/Nis/NIS_Main.hlsl": {
+      "mode": "100644",
+      "sha": "2eef6748087d9a7b3330424175c5b769c2d006df"
+    },
+    "Source/SeriesEmuCore/Graphics/Nis/NIS_Scaler.h": {
+      "mode": "100644",
+      "sha": "18a43797fe419c0db6748cda483b5051422f5b18"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines.rs": {
+      "mode": "100644",
+      "sha": "20f5a412a0e737bd251d82269fc5867365c85796"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline.rs": {
+      "mode": "100644",
+      "sha": "cbecba7b9a2573da17cbd77ecc51482f7194ec3c"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs.rs": {
+      "mode": "100644",
+      "sha": "a2973d57972fb8c2ea5907c278514c35542cc3d6"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/PackShardWriterMethods.rs": {
+      "mode": "100644",
+      "sha": "90155d51fa5fd3188283ebc178e3629b5038370f"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/PackStoreMethods.rs": {
+      "mode": "100644",
+      "sha": "5c09581399357a2e53545a1945cf2115cde9e404"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/PipelineOps.rs": {
+      "mode": "100644",
+      "sha": "4358b51fa4024b4b42e47611e513ad5ea3906138"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/Say.rs": {
+      "mode": "100644",
+      "sha": "bf4fc9bd27495832a03118b07b86c8918de34f90"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/Tests.rs": {
+      "mode": "100644",
+      "sha": "2e787bcd088330671d6b39c0c9ea64e013703a27"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Blobs/WarmMapMethods.rs": {
+      "mode": "100644",
+      "sha": "30a62d3ddf6aa7a18c7a5e9ec898011e8b2a1c22"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/CreateStream.rs": {
+      "mode": "100644",
+      "sha": "8366ec4b853a5e548ee750200de1f094472cc84b"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Created.rs": {
+      "mode": "100644",
+      "sha": "b51c04ba7423b50bf5085851c47effd4d6490022"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Created/ListedShadersMethods.rs": {
+      "mode": "100644",
+      "sha": "b33ee8e2604bb34e1e54a53e82b8c15b0d1c6d85"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Created/SaveOps.rs": {
+      "mode": "100644",
+      "sha": "38847e4d456e4be262667ac19ad8f8cab1fab100"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Created/Tests.rs": {
+      "mode": "100644",
+      "sha": "7283706a6d537c11270ff765781448d9b2a379f7"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Host.rs": {
+      "mode": "100644",
+      "sha": "e74f263518edc98cd89eac674efe5d9568fbfa1d"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Host/GraphicsStateMethods.rs": {
+      "mode": "100644",
+      "sha": "c95a90126dc51d31fbf96c0d57b9ac52160e79e2"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Host/HostPipelineMethods.rs": {
+      "mode": "100644",
+      "sha": "ac042230d34fca2420097f11ab644026e6bf1cdc"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Host/MeshPipeline.rs": {
+      "mode": "100644",
+      "sha": "2d04c8419bfecee222e3eb9ab26922f3f776c24b"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Host/RootForStages.rs": {
+      "mode": "100644",
+      "sha": "36df00eea7e2f59edef1bb425a8c94cbc84602bf"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make.rs": {
+      "mode": "100644",
+      "sha": "1e66d08f000b3a0806a4b0f71707160339a67693"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/ListedOps.rs": {
+      "mode": "100644",
+      "sha": "c45100e45b213acad9da55352ec6a839c1626f97"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/MaybeStartTier2Trickle.rs": {
+      "mode": "100644",
+      "sha": "67723c7e66f4611dc933315976c4cb82950656f5"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/PendingMethods.rs": {
+      "mode": "100644",
+      "sha": "570bb5ab8d0d2536e65f33399999b10cdc07d5c4"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/PreloadOps.rs": {
+      "mode": "100644",
+      "sha": "7b6259302c9a10eb6bf056e278d3882e6b324f06"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/Tests.rs": {
+      "mode": "100644",
+      "sha": "a7721f82530b6d3d5c1960f38c8f82dcd9c8ffd8"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/WaitFor.rs": {
+      "mode": "100644",
+      "sha": "11722505854e740725d753df84d1e46d179a0a6b"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/Make/WorkersOps.rs": {
+      "mode": "100644",
+      "sha": "12a3426379e5c8a9da837bc68be24000dc3a3acd"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Pipeline/ShaderMethods.rs": {
+      "mode": "100644",
+      "sha": "07970e255bbab896d46603d6d5cbcf4f95c845c4"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast.rs": {
+      "mode": "100644",
+      "sha": "684db6f462f5ba4f3514e12a6670a4ba71dc7d28"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/FastPassMethods.rs": {
+      "mode": "100644",
+      "sha": "1fdb7ca95f6887a13a2090e87bdd95b447dcbec4"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/SourceTable.rs": {
+      "mode": "100644",
+      "sha": "29a05a31ceebbad25b3937a2700aa350606fb719"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ReflectFast/Tests.rs": {
+      "mode": "100644",
+      "sha": "e7842b74d9c777da970a9a0f75a446f40614d18f"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Root.rs": {
+      "mode": "100644",
+      "sha": "c828aac81e67fce3de43a81fa3928d8f27718136"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/RootSize.rs": {
+      "mode": "100644",
+      "sha": "34272dbb32607ed4c6534eeabe082e32fa1b55b2"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Samplers.rs": {
+      "mode": "100644",
+      "sha": "f6232bb96fda693e30c0d0106f2addc3dac91390"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderCache.rs": {
+      "mode": "100644",
+      "sha": "e522dd1faba7920ff8372c18e1a13ddfbccf1772"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderReplace.rs": {
+      "mode": "100644",
+      "sha": "686d6751efaca5361da42db6d32150ce2bbaf98a"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderReplace/ReadBundle.rs": {
+      "mode": "100644",
+      "sha": "bd81f90bf9dfa171d5a2b7b15e75d890e3fb7123"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderReplace/ReadOps.rs": {
+      "mode": "100644",
+      "sha": "c4920c9295c3783aad4ab9750ccd19d979ca4688"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderReplace/Tests.rs": {
+      "mode": "100644",
+      "sha": "f6a5b78650427b7a5782bc8fe9ba5bbfbb1a4b8d"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/ShaderReplace/WithoutTranslation.rs": {
+      "mode": "100644",
+      "sha": "36941e4be1da8e2c33511a3deebfd7b91b1a7872"
+    },
+    "Source/SeriesEmuCore/Graphics/Pipelines/Signature.rs": {
+      "mode": "100644",
+      "sha": "318ef690298dc9cd5ce045091e7470ef22a2f48b"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation.rs": {
+      "mode": "100644",
+      "sha": "5b42ea3303aaedd1796486619aa9f15d0fc85b1b"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss.rs": {
+      "mode": "100644",
+      "sha": "ed61bc1c4662e9f47f0146b6b44f2b397318c054"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss/DiscoverModelPathsFrom.rs": {
+      "mode": "100644",
+      "sha": "d8087760b46c31337299f9b29462254c32c2450a"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss/DispatchOps.rs": {
+      "mode": "100644",
+      "sha": "65e5ab183952c62a3c93f54edc9b7b2decbce885"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss/PrepareOps.rs": {
+      "mode": "100644",
+      "sha": "ecfe8c175411f1628b4f118718cc6fdea0990224"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss/StatusOps.rs": {
+      "mode": "100644",
+      "sha": "1e4d24df26cbbe88b5c66fd69c800f4862b270c2"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dlss/Tests.rs": {
+      "mode": "100644",
+      "sha": "d57147bff1ec45ac6ce425da77f1fa5846cd664c"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen.rs": {
+      "mode": "100644",
+      "sha": "61abbc90c49846761ee8ad8ba671cb4677b610d8"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/Evaluate.rs": {
+      "mode": "100644",
+      "sha": "ccc16f3aa1cd2d6cb4e8baebd328be7beb375e50"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/Pacer.rs": {
+      "mode": "100644",
+      "sha": "13b824d1574c7a76921fd4d2d8a45475d2aa6aeb"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/PresentOps.rs": {
+      "mode": "100644",
+      "sha": "eaecd259b36a93bcce006482d046e35dcad2e599"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/PresentingMethods.rs": {
+      "mode": "100644",
+      "sha": "8c49cc9dfa49202a788c56dc62b64134e45805bf"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/StatusOps.rs": {
+      "mode": "100644",
+      "sha": "832e2c3ef676880778b4e9958cd737d1cee294e7"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/Tests.rs": {
+      "mode": "100644",
+      "sha": "b16eb2f62f3a3b0c26fe08b601fcb2fd371cec01"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/DlssFrameGen/ViewMethods.rs": {
+      "mode": "100644",
+      "sha": "e3015866705d734acacbdc11a91de40d9c9f123d"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dxgi.rs": {
+      "mode": "100644",
+      "sha": "1927f61db72665c821b33eb7e87fff501b785093"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dxgi/Focus.rs": {
+      "mode": "100644",
+      "sha": "6c4458874dbd8cc40f2b7f639d80695eba38d1a3"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dxgi/RankedHardwareAdapters.rs": {
+      "mode": "100644",
+      "sha": "8e334031bd348e1158a20fa8613e856e34eee176"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dxgi/Tests.rs": {
+      "mode": "100644",
+      "sha": "801108d6cc5eac8855e6306a3128ee1a25db59c9"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Dxgi/VramTierMethods.rs": {
+      "mode": "100644",
+      "sha": "08267198f629e4dbe9188b335b8fefb234949cb4"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Ffx.rs": {
+      "mode": "100644",
+      "sha": "8d3231bd466359fb51e1a979fb16a2fd9646a326"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Ffx/FindLoaderDir.rs": {
+      "mode": "100644",
+      "sha": "cc0298e7b4258171f7b6c9f8b378440b15e15400"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Ffx/LoadOps.rs": {
+      "mode": "100644",
+      "sha": "98a2c564c6c2bd1b6a598e7603145c59d0cad2b9"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Finals.rs": {
+      "mode": "100644",
+      "sha": "5d420073807a0d7f9a7b2028a97f002ebf604566"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame.rs": {
+      "mode": "100644",
+      "sha": "ade665840cc9655dc1daf64594d46582d619d38d"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/FgTelemetry.rs": {
+      "mode": "100644",
+      "sha": "49aee243c2a6ced0bdc413836039db481470de0f"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/FgTelemetry/LogRescueStep.rs": {
+      "mode": "100644",
+      "sha": "6e0b0910f545c8a25f9b7b369199b25af4062511"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/FgTelemetry/RescueMethods.rs": {
+      "mode": "100644",
+      "sha": "f154fd6b1e3dbd057dd141e1357a131c8051ce10"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/Pace.rs": {
+      "mode": "100644",
+      "sha": "7a4868353d562530c63d8110ac13795fe17a4407"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/Pacing.rs": {
+      "mode": "100644",
+      "sha": "d1299692b0fbaa6fdf64fbf6d80991f62d0a0326"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Frame/Tests.rs": {
+      "mode": "100644",
+      "sha": "437d6c57bcc5cb931d518c5ac7a198fcfeee1aa3"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/FrameWaits.rs": {
+      "mode": "100644",
+      "sha": "bc48000e49b34972600f0d43c476674718b331d7"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Fsr.rs": {
+      "mode": "100644",
+      "sha": "48e520d9403f90d6918582f4eab2a07f8bedd859"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/FsrFrameGen.rs": {
+      "mode": "100644",
+      "sha": "25679cc4c0a90f521ee5028c0f7a1b882fb4fb0d"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Hdr.rs": {
+      "mode": "100644",
+      "sha": "baee8393a98601920faceda2a51ce9ccb4d4c8ff"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Hudless.rs": {
+      "mode": "100644",
+      "sha": "775dc19554da559ce2cd94ffdaedc1571ac26623"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Mvfg.rs": {
+      "mode": "100644",
+      "sha": "13550be05ab6ba68d506b9be5bdc4f0c7a730e07"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Mvfg/ContextMethods.rs": {
+      "mode": "100644",
+      "sha": "7d53bb366fdbc9d65e513cb7dd56298ef4d3fd01"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Mvfg/SharedMethods.rs": {
+      "mode": "100644",
+      "sha": "1f3f84f25e87668888a146f6f33699af1a6069bd"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/NvApi.rs": {
+      "mode": "100644",
+      "sha": "3ec7ab345a441d303120c6452f758ba83097676a"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay.rs": {
+      "mode": "100644",
+      "sha": "64c222e674acd8fa622740a821c26a6fb5b5ac94"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay/Copy.rs": {
+      "mode": "100644",
+      "sha": "db319889619fcccf1e36517699ad84362f88ccb3"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay/Font.rs": {
+      "mode": "100644",
+      "sha": "73bf0085e7bd6ea4a25622060e662d8bedc4c93d"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay/Font/WindowsGdi.rs": {
+      "mode": "100644",
+      "sha": "dab4d38f013f7bd7a8d5a7ebee6ce2ed85bcb6e3"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay/Hud.rs": {
+      "mode": "100644",
+      "sha": "1b1af72c32d0d4767fd31fcf3a40cb3a7944b6c1"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Overlay/Perf.rs": {
+      "mode": "100644",
+      "sha": "fb847ec96be7ce41e6f572cc8b97a8d14018af62"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Reflex.rs": {
+      "mode": "100644",
+      "sha": "d63e0e310550230cb39fad90563c2cc69a13cb55"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Sharpen.rs": {
+      "mode": "100644",
+      "sha": "f9c2c9e6a419630fec1885c96e7b17a7fd309989"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Sharpen/PassMethods.rs": {
+      "mode": "100644",
+      "sha": "fdb4817825e056c03a66bc5d0f30878ec5222685"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Sharpen/TestsOps.rs": {
+      "mode": "100644",
+      "sha": "d1eec24c4369c082b84fb16bd2bdda90af3580b2"
+    },
+    "Source/SeriesEmuCore/Graphics/Presentation/Shows.rs": {
+      "mode": "100644",
+      "sha": "895c05323a2af3ca25141b9f134667b4dcd1c60d"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources.rs": {
+      "mode": "100644",
+      "sha": "e0161f9cb8dd308c2e5181ef7f5e2f8b9e435206"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor.rs": {
+      "mode": "100644",
+      "sha": "0f26a09227443d458eceab71032ebe566dda0319"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/CopyOps.rs": {
+      "mode": "100644",
+      "sha": "5fb94d68894756e2f92513a922c046881c8a57e9"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/HeapMethods.rs": {
+      "mode": "100644",
+      "sha": "bdd1da277e5f4d51015e33af1ca0a0cf6d2a6160"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host.rs": {
+      "mode": "100644",
+      "sha": "49f928ff69a3c01d6542330d8b59574a0d627ae2"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/BufferSrvOn.rs": {
+      "mode": "100644",
+      "sha": "328d257da4b0cc0e65700c95ae67a68fdd2fc04b"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/DynamicOps.rs": {
+      "mode": "100644",
+      "sha": "696a233907fce975ff5b76a9ed88dfddc030d8cd"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/HostHeapMethods.rs": {
+      "mode": "100644",
+      "sha": "4b07c8c9b0fc7561d0fe568c06d91f823ffe5328"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/MakeAllNeutralsInner.rs": {
+      "mode": "100644",
+      "sha": "68ab8b796f0d1edb0e6e2dc7926bd1a614899f80"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/MakeFrom.rs": {
+      "mode": "100644",
+      "sha": "d23f8bc78cfb5747c67e294e5d4a05842e5e5a9f"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/MakeOps.rs": {
+      "mode": "100644",
+      "sha": "9ae56a131a3eaedf7bfc7bca437356a0933d6d86"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/ReleaseDynamicBatch.rs": {
+      "mode": "100644",
+      "sha": "136d5b11ae56fac338435437f4df3817982069df"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Host/Tests.rs": {
+      "mode": "100644",
+      "sha": "0386b0f63180bd890a677e2f0a9eff98edd63a73"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage.rs": {
+      "mode": "100644",
+      "sha": "da085d5e53108683ebe8a3b7c75558795d040343"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage/Changed.rs": {
+      "mode": "100644",
+      "sha": "8b3f1ba9993b140cf14cc57625a94c82d89fcf91"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage/KMethods.rs": {
+      "mode": "100644",
+      "sha": "376e4f1d408a5d69edd12bedc9e22d89ac130069"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage/MineMethods.rs": {
+      "mode": "100644",
+      "sha": "7e0239c613cab9fe133e17e1a593c1f2ecf4f33f"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage/TakePlaced.rs": {
+      "mode": "100644",
+      "sha": "f8ec35dd4896ad6f5496f50927666d0f97f26183"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Stage/Ways.rs": {
+      "mode": "100644",
+      "sha": "d3f261d2c165879ac5a22c1814480144b1333955"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/Tests.rs": {
+      "mode": "100644",
+      "sha": "d277d95503bc9591de3a6e9ec2f927f314a870cb"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Descriptor/ViewsMethods.rs": {
+      "mode": "100644",
+      "sha": "f6b3c0b5858aaa0a8a57d5c44f5e4d3149354353"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/FormatViews.rs": {
+      "mode": "100644",
+      "sha": "dc3f0967db46fb99bec11b95ad23fe8375f137b7"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips.rs": {
+      "mode": "100644",
+      "sha": "3d3b197adb2d8080562cca6ab3211cd1aa59ad04"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips/HandOutLoaded.rs": {
+      "mode": "100644",
+      "sha": "96d40a15daa6eac7ddc6226bd96cd4f9e811ce3a"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips/Landed.rs": {
+      "mode": "100644",
+      "sha": "b461a1ec9baabe55a0efc4596032c71f1f015ccd"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips/LevelImage.rs": {
+      "mode": "100644",
+      "sha": "b6912bba1e3056bc29ecbcc3a6c66d86019bd9fd"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips/ReadInto.rs": {
+      "mode": "100644",
+      "sha": "2f582f395eb7187ecedaab88497cf71bbc64f851"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Mips/StoreMethods.rs": {
+      "mode": "100644",
+      "sha": "4bf6971bdb2b32f739fe98889886f167e71fab8c"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Pieces.rs": {
+      "mode": "100644",
+      "sha": "966e4ddfca7f38e92623bdb6d3d32416f3b99651"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Pieces/MakeOps.rs": {
+      "mode": "100644",
+      "sha": "78b3e74c66d98f107a635689bc83bc167fb291c8"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Pieces/StateMethods.rs": {
+      "mode": "100644",
+      "sha": "458b600dc7413d0c0cb28018b6e60c1691041568"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource.rs": {
+      "mode": "100644",
+      "sha": "b522b1ee623f1b7bc65439ed35153cd912c9bd8f"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/CopyableFootprints.rs": {
+      "mode": "100644",
+      "sha": "7827cc6747bcf1afb9e04372adbab14da0df98b5"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/CreateAtAddress.rs": {
+      "mode": "100644",
+      "sha": "df22f72466a7344e1db1f1833e38fa6ff360c4bf"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/HostTextureMethods.rs": {
+      "mode": "100644",
+      "sha": "aeb60d3e8b0d773f96bb30843957ad7e89bd2842"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/HostTextureOps.rs": {
+      "mode": "100644",
+      "sha": "6ba7f69605915f9119ba311805be3a18d3d44ff0"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/TestsOps.rs": {
+      "mode": "100644",
+      "sha": "ea86689e1b21cbcb714328119bc96c7a7eca80ed"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Resource/TwinTexture.rs": {
+      "mode": "100644",
+      "sha": "2ca9ab4e17b678780a854c317bf4928618366071"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Sampler.rs": {
+      "mode": "100644",
+      "sha": "08360e3d9b797d9ea17f2a92d73d069a8927159d"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/Texture.rs": {
+      "mode": "100644",
+      "sha": "c6a094507948e5e1c356e7eda552f03c2a1c78ff"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents.rs": {
+      "mode": "100644",
+      "sha": "d228f980965317d017fb0b2cc2a7bb17e9860dc5"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/At.rs": {
+      "mode": "100644",
+      "sha": "49d82e7132e041b056164b0de626db6efc947a35"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/CheckOn.rs": {
+      "mode": "100644",
+      "sha": "4ab94e79e8e9511d376dd110b8263f524111af1b"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/FeedMade.rs": {
+      "mode": "100644",
+      "sha": "1e9e4190f1c817f57513b5e68334f7186b33e9d5"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/HoldOps.rs": {
+      "mode": "100644",
+      "sha": "66eff83df5316ca75fd179efc4cc5ee35baa723e"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/HostedMethods.rs": {
+      "mode": "100644",
+      "sha": "044b6e21b11bde3bcb903c8cfa2b29121a8de506"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/ObjectUnmapped.rs": {
+      "mode": "100644",
+      "sha": "993829a0c43acfc84e798b6f946b945106ddc435"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/PlacedOps.rs": {
+      "mode": "100644",
+      "sha": "788116faab8450666884b688c58fb7ba200abd99"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/ReadLate.rs": {
+      "mode": "100644",
+      "sha": "46b6e1909cd19caa7b11d4a1ac55faafa312bcf0"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TextureEvents/Tests.rs": {
+      "mode": "100644",
+      "sha": "5cd3e07ec1827d422b3530bf57d0ffe1c7c35f84"
+    },
+    "Source/SeriesEmuCore/Graphics/Resources/TitleViews.rs": {
+      "mode": "100644",
+      "sha": "f459083b917d8abaf895dc025c99a57d49d5c446"
+    },
+    "Source/SeriesEmuCore/Lib.rs": {
+      "mode": "100644",
+      "sha": "45837a8214cd5897cf135fe8837b5b509ebd807d"
+    },
+    "Source/SeriesEmuCore/PipelineCache.rs": {
+      "mode": "100644",
+      "sha": "87c69d70a01556f09cae925ccce5fd060a69fa36"
+    },
+    "Source/SeriesEmuCore/PipelineCache/CacheStore.rs": {
+      "mode": "100644",
+      "sha": "d053e209b239591dacd755d9449d52f2e3307ce1"
+    },
+    "Source/SeriesEmuCore/Profiling.rs": {
+      "mode": "100644",
+      "sha": "962a962cce97f7632bd49b614115b994e4bade4f"
+    },
+    "Source/SeriesEmuCore/Runtime.rs": {
+      "mode": "100644",
+      "sha": "0baef30402c5153aecde2a8cac41c833f9ea7592"
+    },
+    "Source/SeriesEmuCore/Runtime/FirstPerson.rs": {
+      "mode": "100644",
+      "sha": "1738f8a438eecc66b3ee59e0255cf0081bf0b796"
+    },
+    "Source/SeriesEmuCore/Runtime/Host.rs": {
+      "mode": "100644",
+      "sha": "babf833ec2467497152f7724d69f3a7af2e630ef"
+    },
+    "Source/SeriesEmuCore/Runtime/JoinWake.rs": {
+      "mode": "100644",
+      "sha": "e232560207026e9fd647d70347ab9d00a2a9dae1"
+    },
+    "Source/SeriesEmuCore/Runtime/JoinWake/EnteredOps.rs": {
+      "mode": "100644",
+      "sha": "745465840dd9b7cb64aca5789aee63025c617e72"
+    },
+    "Source/SeriesEmuCore/Runtime/JoinWake/LineOps.rs": {
+      "mode": "100644",
+      "sha": "873cbc27970328f42633a7b94fdaae0886b85527"
+    },
+    "Source/SeriesEmuCore/Runtime/MapMouse.rs": {
+      "mode": "100644",
+      "sha": "afc44bb04da7bebf584050e354c440cb30748794"
+    },
+    "Source/SeriesEmuCore/Runtime/MapMouse/MapCamReturned.rs": {
+      "mode": "100644",
+      "sha": "38220503a75be73c785ecb3ae49a1182efc41a89"
+    },
+    "Source/SeriesEmuCore/Runtime/MapMouse/RaycastMapDragWorldDelta.rs": {
+      "mode": "100644",
+      "sha": "573f8b7415810e967353a758ac903928cbcba3b1"
+    },
+    "Source/SeriesEmuCore/Runtime/MapMouse/TestsOps.rs": {
+      "mode": "100644",
+      "sha": "865889e4bed1c99f2bf59847cf39262ae081f04f"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules.rs": {
+      "mode": "100644",
+      "sha": "70e6813203a8f87936d52a973969ee6607a01b2b"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Apu.rs": {
+      "mode": "100644",
+      "sha": "a14076fe160c3764a7f7d30051917d0cca5764f1"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Apu/StreamMethods.rs": {
+      "mode": "100644",
+      "sha": "c07795d076f73158eeb40cc9865ef3998b23b702"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Apu/Tests.rs": {
+      "mode": "100644",
+      "sha": "08657766a645dead8c14abe51636d0f663df6806"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Apu/XApuConnectOps.rs": {
+      "mode": "100644",
+      "sha": "0f00159a156dbd5e0ea92c499a80e199b54677da"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio.rs": {
+      "mode": "100644",
+      "sha": "8260bae8d1f9f394e90041b990dc1bc2be1385c3"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/FastHeapMapMethods.rs": {
+      "mode": "100644",
+      "sha": "cd53d1fd6899440ab82227086a19f59ec4ae19ad"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/Submit.rs": {
+      "mode": "100644",
+      "sha": "e3e3813d42c771dd9e7c2d48905ad016d283b768"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/Tests.rs": {
+      "mode": "100644",
+      "sha": "77f92343c9792fbf5060e6631c3c21196b6c9f47"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/Tests/StartupAsFmodDoesIt.rs": {
+      "mode": "100644",
+      "sha": "0351b78153b653b032a2a98055619b27bc6e0307"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/Tests/XmaWriteBlocksPastTheRingEndWrap.rs": {
+      "mode": "100644",
+      "sha": "c4a047f1b7de09d04f6dde48af82b5ebbdf3ab81"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Audio/XmaMethods.rs": {
+      "mode": "100644",
+      "sha": "abc47d9e39cbdd194d7a5b244842e918d580e77e"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/D3D12x.rs": {
+      "mode": "100644",
+      "sha": "67d2118fddac65819f0520e56d614dfa6498b700"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage.rs": {
+      "mode": "100644",
+      "sha": "78955dc06f2291829d5492a89b4472a051823e82"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/BufferPool.rs": {
+      "mode": "100644",
+      "sha": "3c780d2eabe558e20496cfb695c8ea4ed178c257"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Destinations.rs": {
+      "mode": "100644",
+      "sha": "149445ae0280fff205ea4c31ae71b7dc9b11b34f"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Destinations/Tests.rs": {
+      "mode": "100644",
+      "sha": "f186bc7e00313da9d40859b45d9893b2a863b5c4"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/ExecuteOps.rs": {
+      "mode": "100644",
+      "sha": "00754cfdcad9d0a50c75037928768ded9a86157b"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/LanesMethods.rs": {
+      "mode": "100644",
+      "sha": "f536b36153e4a2112aeff7bdb8b6cf3c44dc9242"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/QueueTests.rs": {
+      "mode": "100644",
+      "sha": "ad36c0eb904590e61435370c45eb15d4d3108cd4"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Stats.rs": {
+      "mode": "100644",
+      "sha": "209a6432dd754df87346f4cccdb23712dda7dae7"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Store.rs": {
+      "mode": "100644",
+      "sha": "0a4ac9f6ca2088664b6de6d3d1e7b63c776bfe9f"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Store/LoadOps.rs": {
+      "mode": "100644",
+      "sha": "09e316fbd66cedb9796c01b096442121eb224715"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/Store/WantedMethods.rs": {
+      "mode": "100644",
+      "sha": "afe43c410be33b65a90f4c442d5ad7e2d9426938"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/DirectStorage/TryDispatchStrip.rs": {
+      "mode": "100644",
+      "sha": "8eb3be58dfb661acd77f096b86f7d61aff1d6909"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Display.rs": {
+      "mode": "100644",
+      "sha": "285795d812e116a5be423ae415d5bd4718385cca"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Dsp.rs": {
+      "mode": "100644",
+      "sha": "54a3187dff3746fa7ab79faaed2cf93698081838"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Dsp/FastFftMethods.rs": {
+      "mode": "100644",
+      "sha": "b51630ac7f9470bbfa8103036d78fd757dd2b0d2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Dsp/Tests.rs": {
+      "mode": "100644",
+      "sha": "6e2a09c14b68e741c81541e0dd88d8154391ddd2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Dsp/XDspActivateOps.rs": {
+      "mode": "100644",
+      "sha": "8cecc8a625d75492c3e66f2197a5e84b19589938"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Files.rs": {
+      "mode": "100644",
+      "sha": "b4eabaebb1c7b45eac5e758f414a1d1b756a30ea"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Files/ModuleOps.rs": {
+      "mode": "100644",
+      "sha": "07a5d0059fc494fe74cb63e1a281a2eaaf94a85f"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Files/TitleIoOps.rs": {
+      "mode": "100644",
+      "sha": "1a14e05d1ca7b200fd3b5e502a029401e75100e1"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput.rs": {
+      "mode": "100644",
+      "sha": "7d19ea9346b85594a856b457aa5e7233f1c21feb"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Host.rs": {
+      "mode": "100644",
+      "sha": "856cdd8b4b4e1390f2ed7d8afaeed0fd7ae025fb"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/KbmBridge.rs": {
+      "mode": "100644",
+      "sha": "c52f4d91cb15a1754dcbd2cc644e81aa7293d6bc"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/KbmBridge/Tests.rs": {
+      "mode": "100644",
+      "sha": "35456bfc12365b542738f77233a3ee5aefb0b07a"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/KbmInput.rs": {
+      "mode": "100644",
+      "sha": "43f9f601add6a381f91ab7e800cd4ad8cfe25c98"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/MenuInput.rs": {
+      "mode": "100644",
+      "sha": "49c66435ea93cd0f98a1441400af5c1595310cfa"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/MenuShare.rs": {
+      "mode": "100644",
+      "sha": "84b94b4834a4d16dcc13518fb53a4f5997321e45"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse.rs": {
+      "mode": "100644",
+      "sha": "88f0b9f1defc1442c76c6cb182cd9324cd0f39d3"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse/BuildBindings.rs": {
+      "mode": "100644",
+      "sha": "db3623ba4dd08d64585b45d2452ca25c27ffcb8f"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse/HandleWindowMessage.rs": {
+      "mode": "100644",
+      "sha": "fa6eb6140f3e06107ed63b72d2387f71927e1c89"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse/MnkPad.rs": {
+      "mode": "100644",
+      "sha": "bf42f199656dbebf88cb1e21dc1c4faed7356de2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse/ParseVk.rs": {
+      "mode": "100644",
+      "sha": "46fb722c7c019fcf70d70030c3cfd7ba9c4b5218"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Mouse/Tests.rs": {
+      "mode": "100644",
+      "sha": "a0c320116a149722d9a2eb6672ce152f81bca13c"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Playstation.rs": {
+      "mode": "100644",
+      "sha": "7de02a88de84f12765f18c0f68f877c900bcae89"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Playstation/CaptureOps.rs": {
+      "mode": "100644",
+      "sha": "1ed974a84d03dd4cd6a2bc9c1c7c803dab097f59"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Playstation/Host.rs": {
+      "mode": "100644",
+      "sha": "27e6f8c9079b39b951680d7bfbb94946bf9eddea"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Playstation/InstallHook.rs": {
+      "mode": "100644",
+      "sha": "f46b6e9b55894160d69cef67391dd3e82dd25a13"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Playstation/Tests.rs": {
+      "mode": "100644",
+      "sha": "c81a1b6375d3d4a040486447c5dbd5a0d0453b47"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/RegisterDevice.rs": {
+      "mode": "100644",
+      "sha": "512d87ab03e7a8a91cb2198177365b6ae95c67c7"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Script.rs": {
+      "mode": "100644",
+      "sha": "c424a0be832c7c2e943cc1afadbc11ba9a31a460"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Sdl.rs": {
+      "mode": "100644",
+      "sha": "b2e4d9fd681ef2e0de982f18a9bba98a6900fd33"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/StateMethods.rs": {
+      "mode": "100644",
+      "sha": "cc5706d57f4744a51262c92b88a0b1fe2e684345"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Stats.rs": {
+      "mode": "100644",
+      "sha": "cd49ceee85c9bf9fac16af5612f2315b246dc71e"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/GameInput/Taps.rs": {
+      "mode": "100644",
+      "sha": "7b9662b084956f66e03d382190c7e8e038daf01d"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Kernel.rs": {
+      "mode": "100644",
+      "sha": "eef2361239337dfd2593c0750ed634a999ba3274"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Kernel/Host.rs": {
+      "mode": "100644",
+      "sha": "8a03ff870d8cd17bc214fbc6bbc5564512ed239a"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Kernel/Tests.rs": {
+      "mode": "100644",
+      "sha": "1dddb2dd7948b3f6730db13e4684cbfb0d0bc736"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Lifecycle.rs": {
+      "mode": "100644",
+      "sha": "735f5b5084260cba97c35ef3bc031c44bc2b6f90"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Media.rs": {
+      "mode": "100644",
+      "sha": "572aa2b4128ec633df98c404350578e20ccdea9c"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Net.rs": {
+      "mode": "100644",
+      "sha": "638988411ed9efe28d93f15579373f5b6d578693"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Net/ConnectExOps.rs": {
+      "mode": "100644",
+      "sha": "e5a190e3b7c26001bd3d8dec05da2f5be2f7a46e"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Net/ModuleOps.rs": {
+      "mode": "100644",
+      "sha": "61261dfe39dc39ecc5307a40776a6823e82d1b37"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement.rs": {
+      "mode": "100644",
+      "sha": "2f50bad2c0ceac320748921433d37d1fb09cffe4"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement/ClassifyTopology.rs": {
+      "mode": "100644",
+      "sha": "f708f8bd733420ec029dae8e26b9caa83730d4cb"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement/CreateThreadOps.rs": {
+      "mode": "100644",
+      "sha": "33028414f0658c5515b4dcc0ee3bc306fdc13852"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement/SetThreadGroupAffinityOps.rs": {
+      "mode": "100644",
+      "sha": "1b1409b1d93388e803b46acd36c7095de868225d"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement/SweepRuntimeCompileThreads.rs": {
+      "mode": "100644",
+      "sha": "639600c3892cd16828356647554e728b0114abf2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Placement/Tests.rs": {
+      "mode": "100644",
+      "sha": "fa56b5141e5164992cacc44ed6d0c57fc2eeeb97"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Speech.rs": {
+      "mode": "100644",
+      "sha": "677e5b9a0ee583438a54639a88eaea470137f3c7"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Storage.rs": {
+      "mode": "100644",
+      "sha": "f5badea9fea76343dcb4728e820453e28519166a"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Theme.rs": {
+      "mode": "100644",
+      "sha": "93aed151f0bf44613ade16d37966c6c18df0d3b9"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Theme/Imp.rs": {
+      "mode": "100644",
+      "sha": "23cc9136d7b3339d80f1c77b56553fce9f6ee8f2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Waits.rs": {
+      "mode": "100644",
+      "sha": "32b40157b031c4ec04dbc783208c2b9e0c559344"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Waits/Tests.rs": {
+      "mode": "100644",
+      "sha": "0773e86a26ede726598d8605c4630ff719d577db"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XAsync.rs": {
+      "mode": "100644",
+      "sha": "392162041e98ce336c349490ca44df5ba68943ab"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XAsync/PendingWith.rs": {
+      "mode": "100644",
+      "sha": "f9f43b9dcc3a6d356e641b84e39e9fb906f86289"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XAsync/PortMethods.rs": {
+      "mode": "100644",
+      "sha": "9fb29d8283fedb0dd984638515b48da58779f1ab"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGame.rs": {
+      "mode": "100644",
+      "sha": "d18f720ced96189a4e688c511e7cc8eebb75c7b4"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameRuntime.rs": {
+      "mode": "100644",
+      "sha": "93b1d47071659d61f269784d88b0554a80a46c36"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameSave.rs": {
+      "mode": "100644",
+      "sha": "56c1eec856bf68dbac47bc91653967e7833c2eb6"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameSave/CurrentOps.rs": {
+      "mode": "100644",
+      "sha": "0b1f089bebdeba31a5d15d76d02af1d5a6b909f0"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameSave/Tests.rs": {
+      "mode": "100644",
+      "sha": "a938470bba5a140c331d9e3894114a22bc1d850c"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameSave/UpdateMethods.rs": {
+      "mode": "100644",
+      "sha": "ad60913a4eda0372d05f5015d9f10adbb2db7c9d"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameSave/VtableTable.rs": {
+      "mode": "100644",
+      "sha": "bbf459dea713492bcf1768e136a886ddce5fcfc0"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameUi.rs": {
+      "mode": "100644",
+      "sha": "e9398e3c78406f0154586d7a7a8fda73b10532e6"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XGameUi/Dialog.rs": {
+      "mode": "100644",
+      "sha": "8fb8182126d7ffd36b537ffdf47ac2c3fc18a58b"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XMem.rs": {
+      "mode": "100644",
+      "sha": "ac852e17779a13f33b4d083450abdd699fddc08c"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XMem/MapOps.rs": {
+      "mode": "100644",
+      "sha": "988120eaaafafe2108f6de6170935ec399ee0cc4"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XMem/Tests.rs": {
+      "mode": "100644",
+      "sha": "a52df3de5aff08d7a6170c64bed2629d598cd7af"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XMem/XMemAllocatePhysicalPagesOps.rs": {
+      "mode": "100644",
+      "sha": "426ba792b490ad47180c385a8c7e5170e6174f88"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XMem/XMemVirtualAllocOps.rs": {
+      "mode": "100644",
+      "sha": "a5e39f5b0b71f1e05b7602f8866377c949a37579"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XNetworking.rs": {
+      "mode": "100644",
+      "sha": "f876b9f8a2c380dd468929a71dbcd114bfc83b3b"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XPackage.rs": {
+      "mode": "100644",
+      "sha": "04dca7fddbf6c660df858cab75ef68905ca620c2"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XStore.rs": {
+      "mode": "100644",
+      "sha": "711c8aad6cff945727658b5100341aff0be00d9e"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XSystem.rs": {
+      "mode": "100644",
+      "sha": "b4939a673620aa092888f20139c486e29a5d804c"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XSystem/DeviceType.rs": {
+      "mode": "100644",
+      "sha": "da0bd5dbc52e901a4b896571dcf8c0c6ad139c6a"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/XUser.rs": {
+      "mode": "100644",
+      "sha": "d44e0c7ca42c1432a5c785bfc415b953bcf260e5"
+    },
+    "Source/SeriesEmuCore/Runtime/Modules/Xg.rs": {
+      "mode": "100644",
+      "sha": "ce40dc23342155ef428793cb3f4523784bf33943"
+    },
+    "Source/SeriesEmuCore/Runtime/MouseHook.rs": {
+      "mode": "100644",
+      "sha": "30aa2accc9253cc204bb74027aef3f876f611f23"
+    },
+    "Source/SeriesEmuCore/Runtime/MouseHook/LookReturned.rs": {
+      "mode": "100644",
+      "sha": "dbde2b4a9c8389e87d9d6009b71fc741d9ca2130"
+    },
+    "Source/SeriesEmuCore/Runtime/MouseHook/VehicleSeatOps.rs": {
+      "mode": "100644",
+      "sha": "764e373d7b91263f265e727a6e9c2b37074e50db"
+    },
+    "Source/SeriesEmuCore/Runtime/Profile.rs": {
+      "mode": "100644",
+      "sha": "ade04e4c59830ffb740601fc0693758aa0b7761f"
+    },
+    "Source/SeriesEmuCore/Runtime/Profile/ModulesOps.rs": {
+      "mode": "100644",
+      "sha": "2272cc956fbff94765e13ac568dda3d1707a4aad"
+    },
+    "Source/SeriesEmuCore/Runtime/Profile/ReportOps.rs": {
+      "mode": "100644",
+      "sha": "4cdf7aff413eac0827197e24fdd13df5068f3edf"
+    },
+    "Source/SeriesEmuCore/Runtime/Profile/RunOps.rs": {
+      "mode": "100644",
+      "sha": "92ae1e879db634260505e289545be6dbede9ac9f"
+    },
+    "Source/SeriesEmuCore/Runtime/RainRange.rs": {
+      "mode": "100644",
+      "sha": "e3a3288163b7fcf5d4ea858fda266770961b8904"
+    },
+    "Source/SeriesEmuCore/Runtime/Registry.rs": {
+      "mode": "100644",
+      "sha": "b43f04fb7409fe0e67c15bb2e1abec1a14774fb4"
+    },
+    "Source/SeriesEmuCore/Runtime/Runtime.rs": {
+      "mode": "100644",
+      "sha": "dd1be795458c49171ad696afb0a863c096873fab"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings.rs": {
+      "mode": "100644",
+      "sha": "e725255154475c7a130736b3e1c0266bc8618cbf"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/Asking.rs": {
+      "mode": "100644",
+      "sha": "8ee80924ce6abb1294943fa474f024a7a7d7128f"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/ExtrasTable.rs": {
+      "mode": "100644",
+      "sha": "ff61652ae8ec7cc52536ba46e88fdab9a619fdb7"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/LoadOps.rs": {
+      "mode": "100644",
+      "sha": "ea8653d7b2c2c515110f619d8e0f7526f6f3065e"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/SaveShare.rs": {
+      "mode": "100644",
+      "sha": "004996f1b6c6e584864b69bc6ae1966626a276dd"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/SaveShare/ApplyStagedDir.rs": {
+      "mode": "100644",
+      "sha": "0126069536c743d602061ad246d45871ac39bbea"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/SaveShare/Tests.rs": {
+      "mode": "100644",
+      "sha": "b1c9eb7cc6a070d94cf59a43bcdb55ce4dc8c619"
+    },
+    "Source/SeriesEmuCore/Runtime/Settings/SaveShare/WriteZip.rs": {
+      "mode": "100644",
+      "sha": "2ac579fd77e3ec0b65951a0281180911c3185291"
+    },
+    "Source/SeriesEmuCore/ShaderIr.rs": {
+      "mode": "100644",
+      "sha": "31ab7812eaab69f20050bb11a040a67eb25a6d9d"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Bvh.rs": {
+      "mode": "100644",
+      "sha": "208a4fed80e9830d90f0a417cd09df9ef8b7e400"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Dxbc.rs": {
+      "mode": "100644",
+      "sha": "f80776e71ced25bafdb40756723c804a4e29ced7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Dxil.rs": {
+      "mode": "100644",
+      "sha": "98be81734e29c0b84ccf04f658d80317b79eb345"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit.rs": {
+      "mode": "100644",
+      "sha": "fb69314251f17c48eaad684a6d12930e6bc86ec6"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Alike.rs": {
+      "mode": "100644",
+      "sha": "e60c5149cbb9cf40ff9fdc705f2697c9cd594a5c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode.rs": {
+      "mode": "100644",
+      "sha": "7a886b22a93ea2e517a10ffb8985374101629521"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Analyze.rs": {
+      "mode": "100644",
+      "sha": "364de3f1794d287bc2bd810a51bf2a7bfeec7157"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt.rs": {
+      "mode": "100644",
+      "sha": "7a784a3b493183cf5d86cb8d69682d2863fc9165"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/InstTableMethods.rs": {
+      "mode": "100644",
+      "sha": "2ca53a1913cf37d648bc31178b081896bac19011"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/Licm.rs": {
+      "mode": "100644",
+      "sha": "75e090abe913eebd1622fda0b8e68f1ab7519ac4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/Optimise.rs": {
+      "mode": "100644",
+      "sha": "1796c61f4a013c109c9320195ea1b9c53b533aa9"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/StoresToBuffers.rs": {
+      "mode": "100644",
+      "sha": "a2c8e3f42ab4579f3b153e08b91d8599cb50f24c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/Tests.rs": {
+      "mode": "100644",
+      "sha": "ce7c4086a3f805fa0315323d231cd10b01f5b56b"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/Tests/LicmCbufRealComputeShaderValidatesWithDxilDll.rs": {
+      "mode": "100644",
+      "sha": "f48bb582bb4557fde153c6c525d9bc7b32db1c56"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Opt/Tests/LicmRespectsLoopDefinedHandleDiscardNestedLoopsAndToggle.rs": {
+      "mode": "100644",
+      "sha": "72b8a9e292d877c2a0336e2eb39170448024c3d8"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Pairs.rs": {
+      "mode": "100644",
+      "sha": "610d20471515e3816745f10d8d84d0058f27d0d5"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Pairs/Idoms.rs": {
+      "mode": "100644",
+      "sha": "5bafae60ded3d6e775fac531e7a8a8d29e86410f"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Pairs/ModuleMethods.rs": {
+      "mode": "100644",
+      "sha": "83a525261f776472b73dca03aa88cc54044295bb"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/Pairs/PairingMethods.rs": {
+      "mode": "100644",
+      "sha": "b06d23ac37a09bfc96bf029974eb8b179f47a222"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/PredOps.rs": {
+      "mode": "100644",
+      "sha": "c01ddd132c487cb2ba18f747b890020a7f800999"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/TyOps.rs": {
+      "mode": "100644",
+      "sha": "792382fc8b702673d279ba419870a6d637481fbd"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Bitcode/WriterMethods.rs": {
+      "mode": "100644",
+      "sha": "cab24d3913a81c0be7158c27e66a472b1a854f1e"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/ByHash.rs": {
+      "mode": "100644",
+      "sha": "f681f0b8e8870a9b767b762876533d73801a8e13"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/ByHashCode.rs": {
+      "mode": "100644",
+      "sha": "6cb805ea0ab87943c537f445bc346746c67f8332"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/ByHashDefragScan.rs": {
+      "mode": "100644",
+      "sha": "a68c535f87d1b80cbbcff2617a36ce02fc98a368"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/ByHashTables.rs": {
+      "mode": "100644",
+      "sha": "ce1b6c3a0939f30093f08824253f3c6aac223e9c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/ContainerFormat.rs": {
+      "mode": "100644",
+      "sha": "e6e93f964eff3219feba5688e1e698403a862b54"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Counted.rs": {
+      "mode": "100644",
+      "sha": "732d033a2fea4a6f1e2b3dc7c70286594d1b8e35"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/EmitForms.rs": {
+      "mode": "100644",
+      "sha": "59c00cc027dbb8c22ce27d99743e0a6c4c6f8d15"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/EmitProgram.rs": {
+      "mode": "100644",
+      "sha": "af855e7435f2a11d946bc40cec4731fa629becd6"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Host.rs": {
+      "mode": "100644",
+      "sha": "112de19c13fbba8616ec84fbb8c35fd03826c117"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower.rs": {
+      "mode": "100644",
+      "sha": "aa279d0162b94fcd307e8dcd2fef18b8541f480c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/CountIteration.rs": {
+      "mode": "100644",
+      "sha": "0f47b4247c17ea7af446721c9a2b3d5bdbbcc91d"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/DefBlockOf.rs": {
+      "mode": "100644",
+      "sha": "945b7f4223fc7277586cd89ec8eed1cb70b6443c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/DescriptorPhi.rs": {
+      "mode": "100644",
+      "sha": "758a9e0df639ef242cd9b770609416c3d37bf8f3"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/FillPhis.rs": {
+      "mode": "100644",
+      "sha": "94a53d144a16b5a3d745aec0ade3782470371edb"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/FirstThreadInit.rs": {
+      "mode": "100644",
+      "sha": "d68a9a0609d8e6420a9b3536aad4df426a2981a0"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/GoneSite.rs": {
+      "mode": "100644",
+      "sha": "15431fbc806e4533eaeb1299df40c08ca08941d3"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Halves.rs": {
+      "mode": "100644",
+      "sha": "6358ae8d91d259bb06bc903152e24ac673db7b98"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions.rs": {
+      "mode": "100644",
+      "sha": "17d5ecc8b2500f98a54e4c4456a353036725bb32"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/BarycentricOps.rs": {
+      "mode": "100644",
+      "sha": "e5a6f845944bae7d9edf2e7c2e0080d26907423c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/CodeDword.rs": {
+      "mode": "100644",
+      "sha": "36fcc88f3995dc43ac831b5d7fe2b7f9b979fe6b"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/CubeDirection.rs": {
+      "mode": "100644",
+      "sha": "4a2d4d90718542a469274fec40f860c8916507d7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/DppOps.rs": {
+      "mode": "100644",
+      "sha": "1058a48461938dc5b1e2fe87c6085e2d9de4c923"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/FormatLoad.rs": {
+      "mode": "100644",
+      "sha": "0d130d8763f8e4f00f28fc83adaaa9e731a98f60"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/ImageOps.rs": {
+      "mode": "100644",
+      "sha": "fe39bc0138425f339bd876d6fb2c1e20c114105f"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/Integer.rs": {
+      "mode": "100644",
+      "sha": "f461ca4cace577cc897a2c13cdbfed4ba383d6e2"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/InterpOps.rs": {
+      "mode": "100644",
+      "sha": "64e53fe15651c9d9090e6008853f29105cabd119"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/LegacyMul.rs": {
+      "mode": "100644",
+      "sha": "07891dc1f8cfcaf78db35e055a4d77536755e6f0"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/MaskOpOnNumbers.rs": {
+      "mode": "100644",
+      "sha": "fa846f3bd72088ac87080915d1798439fd804bcd"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/PackedLayoutOps.rs": {
+      "mode": "100644",
+      "sha": "ce336c6922a9904410177a8f73ecacd5f9a2a183"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/SmemOps.rs": {
+      "mode": "100644",
+      "sha": "f7fb22678aa434fde18ffbc5a96dc3d269dba3b7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/SopOps.rs": {
+      "mode": "100644",
+      "sha": "f013f1861f75a0befd51f3c92791fab1b4934e97"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/Src64.rs": {
+      "mode": "100644",
+      "sha": "cb18a9d8d1055c5a56684e57ac9c4865281ad0a4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/ThreadIdOps.rs": {
+      "mode": "100644",
+      "sha": "65d7d61d43862c4eaed8880431cd38ee4f6ba7b7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/Valu16Op.rs": {
+      "mode": "100644",
+      "sha": "3e7db225166730bbe123fe231f6c97d926be3f31"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Instructions/ValuOp.rs": {
+      "mode": "100644",
+      "sha": "24ecba291094c2210035307d405f9b665746dd75"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Intersect.rs": {
+      "mode": "100644",
+      "sha": "a0d8536765c46a7fbe7bede23e7b824e534d045a"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/LdsBarrierPhasesSafe.rs": {
+      "mode": "100644",
+      "sha": "639143a721e70c203524c25ccd15d0780140fe2b"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/LdsFloatPick.rs": {
+      "mode": "100644",
+      "sha": "ce9d812ef2048845b49f10613dfbe5d60f17ba02"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/LdsLeftOut.rs": {
+      "mode": "100644",
+      "sha": "71343f5b276b31fd96066061dcbdc62038c000e0"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/LowerDefs.rs": {
+      "mode": "100644",
+      "sha": "1baefb1eb312412e21ae5dbfe19369bcf35179e7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery.rs": {
+      "mode": "100644",
+      "sha": "b0dec8b1355951365d3b605576771481a7d2ef31"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/Analyze.rs": {
+      "mode": "100644",
+      "sha": "d534118f52740e1ce4f09bfc525c01a06688ccd1"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/AnalyzeBvh32Structure.rs": {
+      "mode": "100644",
+      "sha": "d747920f7ce976c6510759aca990d4575ecb96f4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/CallbackDefs.rs": {
+      "mode": "100644",
+      "sha": "57cfe6a53e3343c34f36d32b9b21b6841f09db6a"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/ClassifyLiveOuts.rs": {
+      "mode": "100644",
+      "sha": "7601afa9c5d1076465e23edace818e237766f35f"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/ClassifyTriVertexLoads.rs": {
+      "mode": "100644",
+      "sha": "5ab5b65431d62bf099076391ebe498be57483ec6"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/EmitRayQuery.rs": {
+      "mode": "100644",
+      "sha": "0e1a246c3438c7f522c2fc02123f32f3aeb74515"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/EmitRqAttrWords.rs": {
+      "mode": "100644",
+      "sha": "596e054766cc225d8a3a35e08485fc132ac01da2"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/ExtractCallbackRegion.rs": {
+      "mode": "100644",
+      "sha": "9ab1c75584c7c56433ef25ffde04f32963d43135"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/ExtractCullOpacityFromBfi60.rs": {
+      "mode": "100644",
+      "sha": "52394c8938ff2189a8b1e7223a47ce4a62b93cbb"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/FindAttrLoads.rs": {
+      "mode": "100644",
+      "sha": "7a12a1ca7e639171ba64eed79922af127b9da143"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/FindInstanceBlockInfoBvh32.rs": {
+      "mode": "100644",
+      "sha": "38cef9989c2e49505a706255e776272cf39d0b83"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/FindMergedAttrLoads.rs": {
+      "mode": "100644",
+      "sha": "4585edc0d93be77dd51bddb29c7fed366969da79"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/FindTriangleHitInfo.rs": {
+      "mode": "100644",
+      "sha": "a013ea8a44f768e1c720f6dafd5f5c46a4eaa5be"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/IrIndexMethods.rs": {
+      "mode": "100644",
+      "sha": "a022eecced3ab9f3c44e68e8f3ef5f62ef3e2362"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/MatchBlasTriAddr.rs": {
+      "mode": "100644",
+      "sha": "4c2894e46efd946372787bf7b69a92b1c19908b1"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RayQuery/TraceTlasFromShr.rs": {
+      "mode": "100644",
+      "sha": "63fc9672f3916143e93fc7c957060d039f0c2f99"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/ReadersMethods.rs": {
+      "mode": "100644",
+      "sha": "3bad74081886d316e556a054a944457ec96b6042"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/RunOps.rs": {
+      "mode": "100644",
+      "sha": "954ad22d6e78e7834e61e508f43a342c57ad3684"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/ScalarMade.rs": {
+      "mode": "100644",
+      "sha": "3c71b5c567246aaec225b866f155a210eccb3709"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/ScrubColorExport.rs": {
+      "mode": "100644",
+      "sha": "28626456006e8841c15216f1da3ab2248a96840e"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/Tests.rs": {
+      "mode": "100644",
+      "sha": "f974482a6567a1526037479e77ee313581d6dac9"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Lower/WaveLocal.rs": {
+      "mode": "100644",
+      "sha": "c06058fb235a36b3bbfdd1e66a40e6234a1e1e0f"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Made.rs": {
+      "mode": "100644",
+      "sha": "929e046013f6bbe3ad1565f35be479ba12eedb5a"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/OwnBits.rs": {
+      "mode": "100644",
+      "sha": "a99e71832d52505c1939b60b800fea1dcea51799"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/OwnBits/New.rs": {
+      "mode": "100644",
+      "sha": "b59a16dec0341e23d0c01b40282a87ef2d53a330"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/OwnBits/SiteOps.rs": {
+      "mode": "100644",
+      "sha": "25759aa668bf9e22ce420d83c81272368bbeea00"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/QuadMaskPs.rs": {
+      "mode": "100644",
+      "sha": "75f83be899af59f0cb2c816d640098dec19c84ee"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/RayqueryTests.rs": {
+      "mode": "100644",
+      "sha": "f98f7eb767cf16b96792ae297d444574ab4b2ec4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Rect.rs": {
+      "mode": "100644",
+      "sha": "aa5248f0abcadbaad029c63aa37b82b2bb643991"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Sampler.rs": {
+      "mode": "100644",
+      "sha": "eac967dc0fb65af477d78913e871e696d207863a"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Shader.rs": {
+      "mode": "100644",
+      "sha": "0923ae300a8e0980bdce3f8efd47c727b6179b26"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Shader/FlatGroup.rs": {
+      "mode": "100644",
+      "sha": "c3f1ceb5c75ff6ee5c645b25dc22304f5e4cbc70"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Shader/HeapHandle.rs": {
+      "mode": "100644",
+      "sha": "bdadeff56e8026f2108d22e0688e6d5075c515a2"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Shader/RqOpOps.rs": {
+      "mode": "100644",
+      "sha": "0cff362baa5280b7c41460720d905293d06409c6"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Shader/SignatureMd.rs": {
+      "mode": "100644",
+      "sha": "d3c0f4c440a4bfdd5f1f671be0ba3d43d0dba415"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Sites.rs": {
+      "mode": "100644",
+      "sha": "3e7ff798d31d14ebec3c2f1b1d4130098379efbc"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests.rs": {
+      "mode": "100644",
+      "sha": "ce8e2be370f6204e3be28d957c7261f209b9652c"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/ExplicitMipRounding.rs": {
+      "mode": "100644",
+      "sha": "c796d810403893d8ff1c85edeec0e4084dc3e8a7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/IntelWaveLaneCountMinEmitsWaveSize32ForLdsAndWaveOps.rs": {
+      "mode": "100644",
+      "sha": "927ca3c2278af4ac0ffd635d10f5f6d5803f7846"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/Lds32kWave64OnWave32StaysWithin8192DwordsWithOwnBarriers.rs": {
+      "mode": "100644",
+      "sha": "5114bfd67d0b7156d7b9032e02e9aade16be3248"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/PopsRovPixelShaderLowersWithOrderedViewsAndRejectsWithoutFlag.rs": {
+      "mode": "100644",
+      "sha": "94bd2c0348cefbee274e7d7b1b38e3c4c33d387f"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/StructuralTests/Pr638CubeArrayCmpGatherTbufferD16AndPixelLoopLimitValidate.rs": {
+      "mode": "100644",
+      "sha": "7612f094b423bc19bf0869aa8cccd5505718ccbb"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Threading.rs": {
+      "mode": "100644",
+      "sha": "c1bb9fe0aa3cd46b3b59f5a354239be9b01feee0"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Validator.rs": {
+      "mode": "100644",
+      "sha": "e40bd95d3a2657b4c8afad5444f62cf57ab8d816"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Wave.rs": {
+      "mode": "100644",
+      "sha": "d8d8f26c5b8cc3ffec745e7ab4455ba6dd0d0b81"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Wave/PerLane.rs": {
+      "mode": "100644",
+      "sha": "2f60373ee84e18e2e7cf124f3b1e9d011ad26dcc"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Wave/Sections.rs": {
+      "mode": "100644",
+      "sha": "9dd5a4e14d21167d2e8552d4eac5914026275038"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Emit/Wave/Simulate.rs": {
+      "mode": "100644",
+      "sha": "90da45d38b9c56b97968b7e7abd27c757d2d2045"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Fx.rs": {
+      "mode": "100644",
+      "sha": "c5700722f439c125e04107acc62c64367bcbe183"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10.rs": {
+      "mode": "100644",
+      "sha": "d8f86b5ec7797ae7d0307438451477b8201ada83"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/FieldLayouts.rs": {
+      "mode": "100644",
+      "sha": "62fa0473977ea2273b979ef46ff0a0a7331a9701"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/FieldLayouts/FieldsDefs.rs": {
+      "mode": "100644",
+      "sha": "aa74fb3fe18ee68cae32c026993e83d39b7ed637"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/FieldLayouts/ImageAddrDwords.rs": {
+      "mode": "100644",
+      "sha": "0f7bcfc4026ed66149961d70547cb4a8e0244a26"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/FieldLayouts/InstructionMethods.rs": {
+      "mode": "100644",
+      "sha": "af277eeeb145059ee2949b00c21e5c1641c4a4b0"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Opcodes.rs": {
+      "mode": "100644",
+      "sha": "10ea9ce6d36c6fb15a4b1c7feb626971d4261b84"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Opcodes/MimgTable.rs": {
+      "mode": "100644",
+      "sha": "0a57ffc3007dbeb9b1f635ea92219efe000ccde5"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Opcodes/SmemTable.rs": {
+      "mode": "100644",
+      "sha": "58ba9e78f65f25e571c2cc35e51a00aa7c0c286d"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Opcodes/VopcTable.rs": {
+      "mode": "100644",
+      "sha": "316fe5146da936587f5fe393f70991b353fdd4b5"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Sp3.rs": {
+      "mode": "100644",
+      "sha": "c4c18c732602e3cbe7669c7d4b8dd93e216d5e44"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Sp3/Operands.rs": {
+      "mode": "100644",
+      "sha": "d3022818b41722b9faf7ce994ea5807e6bc81e57"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Gfx10/Sp3/ValuOps.rs": {
+      "mode": "100644",
+      "sha": "8a6b07606081261fc5975084da23255b31f00942"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Io.rs": {
+      "mode": "100644",
+      "sha": "7187578bc11698d22979353c0598ee74bd769dd4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore.rs": {
+      "mode": "100644",
+      "sha": "bc7eb9b722b452ffddc5849a8747986a57150f7a"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/EffectsOps.rs": {
+      "mode": "100644",
+      "sha": "422c4f10ada2bd3fe835abbd5bc900033985aae5"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/SitePairs.rs": {
+      "mode": "100644",
+      "sha": "1dead97b6fbb4b17e3d383c4110cbec6cf9d7bf4"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/SplitIrreducible.rs": {
+      "mode": "100644",
+      "sha": "ff7c82820564b68bbc619bb50a878f07ce5071f8"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/Tests.rs": {
+      "mode": "100644",
+      "sha": "ae95269dc93bb83e0a35f432436d2c318ab34926"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/Unspill.rs": {
+      "mode": "100644",
+      "sha": "cdeecac6309680096be232de7d703c34439a5b59"
+    },
+    "Source/SeriesEmuCore/ShaderIr/IrCore/WithoutSkips.rs": {
+      "mode": "100644",
+      "sha": "98548aa0b21ded9b186686053234cfa2ab2c6945"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Native.rs": {
+      "mode": "100644",
+      "sha": "242788857eebdf3843ba33366c2539e0a508aeb9"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Native/ProgramsOps.rs": {
+      "mode": "100644",
+      "sha": "5d7ae8afa09de8b00aa3e60161d04df6781cb8e7"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Native/PsIo.rs": {
+      "mode": "100644",
+      "sha": "b4035766ad86e80de780b43456f4964bea3ef5c8"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource.rs": {
+      "mode": "100644",
+      "sha": "7b6de2276d68bfa7f80699281a2dd0758cb0b757"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/AddressOps.rs": {
+      "mode": "100644",
+      "sha": "2bb1357073a5e2076828e4eef8531a52658fea36"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/FirstLaneOffset.rs": {
+      "mode": "100644",
+      "sha": "2d66415756781d459c4995858d6a9f2f18e89d88"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/LaneCopies.rs": {
+      "mode": "100644",
+      "sha": "f3e55c9b15b67f0b4fe1ef9a69c9658da2209f60"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/New.rs": {
+      "mode": "100644",
+      "sha": "f7f746717c4aba30f73f3e108614ecd076a06e31"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/Tests.rs": {
+      "mode": "100644",
+      "sha": "23e09375041d62a5f883510bf4da27d08dca6d03"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Resource/Track.rs": {
+      "mode": "100644",
+      "sha": "9df7991ad7b8fd1e2c60214cc6304a08087dc0ec"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Spill.rs": {
+      "mode": "100644",
+      "sha": "0160f92cbb167f1b9d59706ffb559ce2c033ee64"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Structure.rs": {
+      "mode": "100644",
+      "sha": "c1f98f10e5f459522ab3072be7712bfbddc49ca8"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Structure/BoolsMethods.rs": {
+      "mode": "100644",
+      "sha": "a08f85d27d9cf58b096b387bd4516d2bdf2b44f2"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Structure/JoinOps.rs": {
+      "mode": "100644",
+      "sha": "5579ec2057f60ab36d6fd940530e6d151d575cdd"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Structure/LanesDefs.rs": {
+      "mode": "100644",
+      "sha": "02746c9e084baceaf7776e2b8e0ff4af3cc83f5d"
+    },
+    "Source/SeriesEmuCore/ShaderIr/Structure/New.rs": {
+      "mode": "100644",
+      "sha": "8b137bebd6af9e4e6e162eafaad96155d82be0f2"
+    },
+    "Source/SeriesEmuCore/System.rs": {
+      "mode": "100644",
+      "sha": "d723d478ec8129fa0e1cb572c822ff2da8e54125"
+    },
+    "Source/SeriesEmuCore/System/AppPaths.rs": {
+      "mode": "100644",
+      "sha": "50215ce87c1384864baa194db313879b65bf4ead"
+    },
+    "Source/SeriesEmuCore/System/Configuration.rs": {
+      "mode": "100644",
+      "sha": "703fa3044d9954284a77bffabc6ce19f4f3b6c49"
+    },
+    "Source/SeriesEmuCore/System/DebugMode.rs": {
+      "mode": "100644",
+      "sha": "ca362e27171c82e46000b8fb980245b66e3005d6"
+    },
+    "Source/SeriesEmuCore/System/I18n.rs": {
+      "mode": "100644",
+      "sha": "c94f6eb6343fa91ee57e59a0bdd729d5de4f7f51"
+    },
+    "Source/SeriesEmuCore/System/LaunchOptions.rs": {
+      "mode": "100644",
+      "sha": "ba18cceab6309479231d84ab10e6a9335ee46928"
+    },
+    "Source/SeriesEmuCore/System/LegacyMigration.rs": {
+      "mode": "100644",
+      "sha": "7f378701b609d87cecd3b23adbf53780b87b63bc"
+    },
+    "Source/SeriesEmuCore/System/Logging.rs": {
+      "mode": "100644",
+      "sha": "41a0ef0c2745202325e2a24ec72f5c6819615d38"
+    },
+    "Source/SeriesEmuCore/System/Pad.rs": {
+      "mode": "100644",
+      "sha": "de81c8fa15800915b192ecc94d6a97ab6cf9ed0a"
+    },
+    "Source/SeriesEmuCore/System/Policy.rs": {
+      "mode": "100644",
+      "sha": "59d8170512df1c42047296fdaef87c0f8d4a1472"
+    },
+    "Source/SeriesEmuCore/System/Threads.rs": {
+      "mode": "100644",
+      "sha": "bdcd5c4440cced3a2d16c177f813017d3feaba30"
+    },
+    "Source/SeriesEmuCore/Title.rs": {
+      "mode": "100644",
+      "sha": "98de98e48e4b197435e48ee758b289a83ba016c8"
+    },
+    "Source/SeriesEmuCore/Title/EarlyPipelines/b99f876b74d4a77f.txt": {
+      "mode": "100644",
+      "sha": "4f345fc9a38b19cd302eeaa7d7ec85a1c6e5110f"
+    },
+    "Source/SeriesEmuCore/Title/GraphicsProfiles.rs": {
+      "mode": "100644",
+      "sha": "a68df3cb1b12d12ace40b7593a76c7eb115d9f7c"
+    },
+    "Source/SeriesEmuCore/Title/Hooks.rs": {
+      "mode": "100644",
+      "sha": "e10475d23a6f8e3a5e25b9d4968031a80802a395"
+    },
+    "Source/SeriesEmuCore/Title/Hooks/AudioLockFixDefs.rs": {
+      "mode": "100644",
+      "sha": "903b803773bf708c2fa5a868c3b0cc5c08ae8bd5"
+    },
+    "Source/SeriesEmuCore/Title/Hooks/HeapEventsDefs.rs": {
+      "mode": "100644",
+      "sha": "126bd200064131a22b9e4ba6b559101f8c503f1a"
+    },
+    "Source/SeriesEmuCore/Title/Hooks/HooksDefs.rs": {
+      "mode": "100644",
+      "sha": "482bc98045730b323ee2bc4b85c4a5171be3d48d"
+    },
+    "Source/SeriesEmuCore/Title/Hooks/HooksTable.rs": {
+      "mode": "100644",
+      "sha": "1a905aa7a42a4cd0ef6837612946c42c0dd1f63a"
+    },
+    "Source/SeriesEmuCore/Title/Mips.rs": {
+      "mode": "100644",
+      "sha": "eb02de813dbe5954a7977113cfeedab4f8d65d49"
+    },
+    "Source/SeriesEmuCore/Title/Prompts.rs": {
+      "mode": "100644",
+      "sha": "f3af8548371342abeb7ed9689e04ce8ef5e54ca9"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Fixtures.rs": {
+      "mode": "100644",
+      "sha": "b5d06bf8599c0b53672aeedafcb5143af01b1858"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Font.rs": {
+      "mode": "100644",
+      "sha": "eaded5d5b6ef4c018902a9da08f34ce752f855a1"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Font/Tests.rs": {
+      "mode": "100644",
+      "sha": "5e8e5f36521e4999d65698f76c23eb7ee77f1580"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Hook.rs": {
+      "mode": "100644",
+      "sha": "5b0c9ee6a0f19f890a1ee02a985912f3f0f38c72"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Hook/Tests.rs": {
+      "mode": "100644",
+      "sha": "8f68a439854e569f85da09d41ff2d5859cf0534b"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation.rs": {
+      "mode": "100644",
+      "sha": "3635f0e65f1811fa1a97a05b8ed31dff99b4fb0e"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation/Redrawn.rs": {
+      "mode": "100644",
+      "sha": "508a4597a5b32f7b6cc9687507e79bd9a4b452ca"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation/SymbolOps.rs": {
+      "mode": "100644",
+      "sha": "d3c32cd63c52a93553408bc6fd7f55da31552c1d"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation/Tests.rs": {
+      "mode": "100644",
+      "sha": "239ce0c4f1b3825f4164c498d2a80e77d094eab9"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation/Tests/EveryDrawnOutlineIsClosedAndStaysInTheCell.rs": {
+      "mode": "100644",
+      "sha": "a34f4d864b293b4d3d297e6843af9bd7a346d2dc"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Playstation/Tests/EveryIconBecomesASymbolALabelOrKeepsItsPicture.rs": {
+      "mode": "100644",
+      "sha": "eb0e922d9a701dfd6fb58a997bfadfda0e756227"
+    },
+    "Source/SeriesEmuCore/Title/Prompts/Tests.rs": {
+      "mode": "100644",
+      "sha": "54804c5815e7696f2552666021ed38a2cb60713a"
+    },
+    "Source/SeriesEmuCore/Title/Settings.rs": {
+      "mode": "100644",
+      "sha": "ab526b5446d562e088b33c43eb42592045a1211a"
+    },
+    "Source/SeriesEmuCore/Title/Settings/SettingsTable.rs": {
+      "mode": "100644",
+      "sha": "e0498156fea921961a3718c2bdd3d5855af43333"
+    },
+    "Source/SeriesEmuCore/Title/Settings/TargetMethods.rs": {
+      "mode": "100644",
+      "sha": "b119d833067c4e20c91441870ebd8d02906e3491"
+    },
+    "Source/SeriesEmuCore/Title/Sgd5.rs": {
+      "mode": "100644",
+      "sha": "cad64696a1a6af594a28437349b3e661e17a34e4"
+    },
+    "Source/SeriesEmuCore/Title/SubRender.rs": {
+      "mode": "100644",
+      "sha": "34eaaddfc91928faac8f7858388f725f01c5657d"
+    },
+    "Source/SeriesEmuCore/Title/SubrenderTable.rs": {
+      "mode": "100644",
+      "sha": "8d26993587eebf428783ebdd7854fb7e43e36cfc"
+    },
+    "Source/rust-toolchain.toml": {
+      "mode": "100644",
+      "sha": "080921b01e3424fe578ea90aaea25d16c70af919"
+    },
+    "Source/rustfmt.toml": {
+      "mode": "100644",
+      "sha": "ee41e3127c1fcfcee687e59eeddd5f410dd85d1d"
+    },
+    "build.ps1": {
+      "mode": "100644",
+      "sha": "f6442e9801ad72b2e53814fca41cffe60c230848"
+    },
+    "config/SeriesEmu.toml": {
+      "mode": "100644",
+      "sha": "677abb09b461f34d451bd6bfe785951e95972b30"
+    }
+  },
+  "eight_gb_streaming_cap_bytes": 1610612736,
+  "target_gpu_gameplay_validation": "pending; not inferred from build/test success"
+}

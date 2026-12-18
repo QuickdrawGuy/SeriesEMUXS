@@ -121,6 +121,18 @@ pub(in crate::ShaderIr::Emit) fn emit_forms(
                 .get_or_init(|| form(IrCore::without_skips(p, true)))
                 .as_ref()
         };
+        let multi_wave = matches!(
+            native.io,
+            crate::ShaderIr::Native::StageIo::Cs(cs) if cs.threads.iter().product::<u32>() > 64
+        );
+        if multi_wave
+            && let Some((p_sunk, st_sunk, io_sunk, res_sunk)) = form(IrCore::sink_wave_skips(p))
+        {
+            let again = emit_program(c, native, &p_sunk, &st_sunk, &io_sunk, &res_sunk);
+            if done(&again) {
+                return again.map(|(shader, wave, _)| (shader, wave));
+            }
+        }
         for idx in 0..2 {
             if let Some((p, st, io, res)) = get_form(idx) {
                 let again = emit_program(c, native, p, st, io, res);

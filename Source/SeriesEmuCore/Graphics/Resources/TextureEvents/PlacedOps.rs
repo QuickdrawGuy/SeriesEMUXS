@@ -119,12 +119,55 @@ pub(crate) const NEVER_READ: u32 = u32::MAX;
 
 pub(crate) const NONE_THERE: u32 = u32::MAX - 1;
 
-pub(in crate::Graphics::Resources::TextureEvents) const WATCH_FRAMES: u64 = 8;
+pub(in crate::Graphics::Resources::TextureEvents) const WATCH_FRAMES: u64 = 2;
 
 pub(in crate::Graphics::Resources::TextureEvents) const WATCH_MOST: usize = 256;
 
 pub(in crate::Graphics::Resources::TextureEvents) static LACKING: Mutex<BTreeSet<u64>> =
     Mutex::new(BTreeSet::new());
+
+static WATCH_CURSOR: AtomicU64 = AtomicU64::new(0);
+
+pub(in crate::Graphics::Resources::TextureEvents) fn select_lacking_batch(
+    lacking: &BTreeSet<u64>,
+    cursor: &AtomicU64,
+    limit: usize,
+) -> Vec<u64> {
+    use std::ops::Bound::{Excluded, Unbounded};
+
+    if lacking.is_empty() || limit == 0 {
+        cursor.store(0, Relaxed);
+        return Vec::new();
+    }
+    let start = cursor.load(Relaxed);
+    let mut batch = Vec::with_capacity(limit.min(lacking.len()));
+    if start != 0 {
+        for &addr in lacking.range((Excluded(start), Unbounded)) {
+            batch.push(addr);
+            if batch.len() == limit {
+                break;
+            }
+        }
+    }
+    if batch.len() < limit {
+        for &addr in lacking.iter() {
+            if start != 0 && addr > start {
+                break;
+            }
+            batch.push(addr);
+            if batch.len() == limit {
+                break;
+            }
+        }
+    }
+    let next = if batch.len() < lacking.len() {
+        batch.last().copied().unwrap_or(0)
+    } else {
+        0
+    };
+    cursor.store(next, Relaxed);
+    batch
+}
 
 pub(in crate::Graphics::Resources::TextureEvents) static FILLED: [AtomicU64; 3] =
     [const { AtomicU64::new(0) }; 3];
@@ -209,9 +252,10 @@ pub(in crate::Graphics::Resources::TextureEvents) fn filled_watch() {
         let l = lacking();
         if l.is_empty() {
             HAS_LACKING.store(false, std::sync::atomic::Ordering::Release);
+            WATCH_CURSOR.store(0, Relaxed);
             return;
         }
-        l.iter().copied().take(WATCH_MOST).collect()
+        select_lacking_batch(&l, &WATCH_CURSOR, WATCH_MOST)
     };
     let mut done = Vec::new();
     for address in addresses {

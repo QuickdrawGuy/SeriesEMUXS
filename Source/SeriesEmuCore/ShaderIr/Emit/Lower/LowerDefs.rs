@@ -317,12 +317,160 @@ pub(in crate::ShaderIr::Emit) fn all_lane_blocks(st: &Structured) -> Option<Vec<
 }
 
 
+/// Like `all_lane_blocks`, but for multi-wave (`group > 64`) compute shaders:
+/// an `Atom::Uniform(scc)` branch is only workgroup-uniform when `scc` does not
+/// depend on per-wave values (`s_bcnt1`, `v_readfirstlane`, `v_cmp`, `V(_)` etc.).
+/// Uses optimistic divergence propagation so workgroup-uniform counted loops
+/// remain uniform while wave-divergent `s_cbranch_scc` regions are excluded.
+pub(in crate::ShaderIr::Emit) fn all_group_blocks(
+    p: &Program,
+    st: &Structured,
+) -> Option<Vec<bool>> {
+    let n = st.exits.len();
+    let max_val = p
+        .inputs
+        .iter()
+        .map(|i| i.1.0 as usize + 1)
+        .chain(p.blocks.iter().flat_map(|b| {
+            b.phis.iter().map(|phi| phi.value.0 as usize + 1).chain(
+                b.insts
+                    .iter()
+                    .flat_map(|i| i.writes.iter().map(|w| w.1.0 as usize + 1)),
+            )
+        }))
+        .max()
+        .unwrap_or(0);
+
+    let is_plain_scalar_reg = |r: Reg| match r {
+        Reg::S(c) => {
+            c != EXEC
+                && c != EXEC + 1
+                && c != crate::ShaderIr::IrCore::VCC
+                && c != crate::ShaderIr::IrCore::VCC + 1
+        }
+        Reg::Scc => true,
+        Reg::V(_) => false,
+    };
+    let is_mask = |v: Value| st.masks.contains_key(&v) || st.highs.contains_key(&v);
+    let is_wave_scalar_op = |name: &str| {
+        name.starts_with("s_bcnt1_")
+            || name.starts_with("s_bcnt0_")
+            || name.starts_with("s_ff1_")
+            || name.starts_with("s_ff0_")
+            || name.starts_with("s_flbit_")
+            || name.contains("saveexec")
+            || name.contains("wrexec")
+            || name.starts_with("s_wqm_")
+            || name.starts_with("s_quadmask_")
+            || name.starts_with("s_bitreplicate_")
+            || name.starts_with("s_sendmsg")
+            || name.starts_with("s_getreg")
+            || name.starts_with("s_memtime")
+            || name.starts_with("s_memrealtime")
+    };
+
+    let mut divergent = vec![false; max_val];
+    for &(r, v) in &p.inputs {
+        if !is_plain_scalar_reg(r) || is_mask(v) {
+            divergent[v.0 as usize] = true;
+        }
+    }
+    for blk in p.blocks.iter().take(n) {
+        for phi in &blk.phis {
+            if !is_plain_scalar_reg(phi.reg) || is_mask(phi.value) {
+                divergent[phi.value.0 as usize] = true;
+            }
+        }
+        for inst in &blk.insts {
+            let scalar_op = matches!(inst.fields, Fields::Sop { .. } | Fields::Smem { .. })
+                && !is_wave_scalar_op(inst.name())
+                && inst.reads.iter().all(|&(r, v)| is_plain_scalar_reg(r) && !is_mask(v));
+            for &(r, v) in &inst.writes {
+                if !scalar_op || !is_plain_scalar_reg(r) || is_mask(v) {
+                    divergent[v.0 as usize] = true;
+                }
+            }
+        }
+    }
+
+    loop {
+        let mut all = vec![true; n];
+        for (_, region) in branch_regions_with(st, false, |v| {
+            !divergent.get(v.0 as usize).copied().unwrap_or(true)
+        })? {
+            for b in (0..n).filter(|&b| region[b]) {
+                all[b] = false;
+            }
+        }
+
+        let mut changed = false;
+        loop {
+            let mut inner = false;
+            for blk in p.blocks.iter().take(n) {
+                let pred_divergent = blk
+                    .preds
+                    .iter()
+                    .any(|&pr| !all.get(pr).copied().unwrap_or(false));
+                for phi in &blk.phis {
+                    let idx = phi.value.0 as usize;
+                    if idx < divergent.len() && !divergent[idx] {
+                        let any_arg_div = phi
+                            .args
+                            .iter()
+                            .any(|a| divergent.get(a.0 as usize).copied().unwrap_or(true));
+                        let ctrl_div = pred_divergent
+                            && phi.args.first().is_some_and(|first| {
+                                phi.args.iter().any(|a| a != first)
+                            });
+                        if any_arg_div || ctrl_div {
+                            divergent[idx] = true;
+                            inner = true;
+                        }
+                    }
+                }
+                for inst in &blk.insts {
+                    let any_read_div = inst
+                        .reads
+                        .iter()
+                        .any(|&(_, v)| divergent.get(v.0 as usize).copied().unwrap_or(true));
+                    if any_read_div {
+                        for &(_, v) in &inst.writes {
+                            let idx = v.0 as usize;
+                            if idx < divergent.len() && !divergent[idx] {
+                                divergent[idx] = true;
+                                inner = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !inner {
+                break;
+            }
+            changed = true;
+        }
+        if !changed {
+            return Some(all);
+        }
+    }
+}
+
+
 pub(in crate::ShaderIr::Emit) fn lane_regions(st: &Structured) -> Option<Vec<(usize, Vec<bool>)>> {
     branch_regions(st, false)
 }
 
 
 pub(in crate::ShaderIr::Emit) fn branch_regions(st: &Structured, every: bool) -> Option<Vec<(usize, Vec<bool>)>> {
+    branch_regions_with(st, every, |_| true)
+}
+
+
+fn branch_regions_with(
+    st: &Structured,
+    every: bool,
+    uniform_ok: impl Fn(Value) -> bool,
+) -> Option<Vec<(usize, Vec<bool>)>> {
     let n = st.exits.len();
     let mut succ: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (b, e) in st.exits.iter().enumerate() {
@@ -394,7 +542,7 @@ pub(in crate::ShaderIr::Emit) fn branch_regions(st: &Structured, every: bool) ->
                     .bools
                     .support(when)
                     .iter()
-                    .all(|a| matches!(a, Atom::Uniform(_))))
+                    .all(|a| matches!(a, Atom::Uniform(v) if uniform_ok(*v))))
         {
             continue;
         }

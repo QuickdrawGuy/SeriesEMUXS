@@ -1,0 +1,5 @@
+{
+  "repository": "https://github.com/QuickdrawGuy/SnakeEmus.git",
+  "commit": "5d9231d44c28a12fa4445c878b0f33e54336f232",
+  "scope": "Exact SnakeEmus clean PR2 validation engine plus XSEmu adapter; separate performance snapshot excluded."
+}

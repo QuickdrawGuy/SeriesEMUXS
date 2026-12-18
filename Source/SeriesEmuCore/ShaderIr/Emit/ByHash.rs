@@ -502,3 +502,23 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
         [0u8; 32]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whole_program_rules_have_unique_keys() {
+        let mut keys = std::collections::HashSet::new();
+        for &(key, _) in Tables::WHOLE_RULES {
+            assert!(keys.insert(key), "duplicate whole-program translation rule");
+        }
+    }
+
+    #[test]
+    fn unknown_synthetic_program_has_default_rules() {
+        assert_eq!(rule_of(0), None);
+        assert_eq!(lowering_of(0), Lowering::default());
+        assert_eq!(rules_for(b"synthetic non-container fixture"), [0; 32]);
+    }
+}

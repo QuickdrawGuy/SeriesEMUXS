@@ -1,3 +1,31 @@
+# SnakeEmus
+
+SnakeEmus publishes the clean SeriesEmu PR2 validation revision, retaining the original launcher, settings, automatic hardware presets and native command-line interface.
+
+The source starts at `1a6c9c8` and applies the reviewed correction previously validated as `6cf2661`. PR #2's corner-sample hash hook is replaced with a 1/512-texel bias for non-AMD explicit-level 2D sampling. Gather, comparison, cube and integer-addressed reads are excluded. The original multi-wave barrier/LDS behavior and 1536 MiB automatic streaming cap for 8 GB cards remain unchanged. Older compatibility rules remain; this is not a claim that every application-specific workaround has been removed.
+
+The separately supplied uncommitted performance snapshot is preserved separately. This published branch matches the clean validation source.
+
+## Build and launch
+
+Use Windows x64 with Visual Studio C++ build tools and Rust 1.98.1. The executable remains `SeriesEmu.exe`, with the original launcher and configuration folders.
+
+```powershell
+./build.ps1
+```
+
+The original `Source` workspace and lockfile are retained. Runtime companions come from the original v1.7.2 archive, SHA-256 `35becb5623606b553af6fc113e0d8e599950130286d07854e09a3550b23ffd4d`. Retain those companions and use the source-built executable rather than the archive's executable.
+
+Windows CI builds the source, validates synthetic shader output, compares full test failures against the original PR2 baseline, and smoke-tests the packaged launcher with `--version`. Build/test success does not establish in-game image quality, real GPU rounding, FPS or VRAM usage on an 8 GB card.
+
+XSEmu packaging is maintained in [SeriesEMUXS](https://github.com/QuickdrawGuy/SeriesEMUXS), using the same engine source with its original launcher/settings.
+
+Upstream: [SeriesEmu](https://github.com/ultimateskidder69420/SeriesEmu). Original attribution and source history are retained.
+
+---
+
+## Original project documentation and attribution
+
 # SeriesEmu
 
 Experimental Xbox Series (Scarlett / GDK) compatibility layer and Direct3D 12 graphics translator for Windows, written in Rust.

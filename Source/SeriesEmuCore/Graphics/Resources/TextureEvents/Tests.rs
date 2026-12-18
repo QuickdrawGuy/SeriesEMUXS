@@ -96,3 +96,27 @@ fn ours_spans_computes_subpage_aliases_and_deduplicates_window_b() {
         ]
     );
 }
+
+#[test]
+fn select_lacking_batch_rotates_without_starving_high_addresses() {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::AtomicU64;
+
+    let set: BTreeSet<u64> = (1..=7).map(|i| i * 0x1000).collect();
+    let cursor = AtomicU64::new(0);
+
+    assert_eq!(select_lacking_batch(&set, &cursor, 3), vec![0x1000, 0x2000, 0x3000]);
+    assert_eq!(select_lacking_batch(&set, &cursor, 3), vec![0x4000, 0x5000, 0x6000]);
+    assert_eq!(select_lacking_batch(&set, &cursor, 3), vec![0x7000, 0x1000, 0x2000]);
+    assert_eq!(select_lacking_batch(&set, &cursor, 3), vec![0x3000, 0x4000, 0x5000]);
+
+    // When the entire set fits inside one batch, no address is duplicated and cursor resets.
+    assert_eq!(
+        select_lacking_batch(&set, &cursor, 16),
+        vec![0x6000, 0x7000, 0x1000, 0x2000, 0x3000, 0x4000, 0x5000]
+    );
+    assert_eq!(select_lacking_batch(&set, &cursor, 3), vec![0x1000, 0x2000, 0x3000]);
+
+    let empty = BTreeSet::new();
+    assert!(select_lacking_batch(&empty, &cursor, 3).is_empty());
+}

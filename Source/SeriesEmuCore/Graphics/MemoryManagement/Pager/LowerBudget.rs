@@ -80,13 +80,8 @@ pub(in crate::Graphics::MemoryManagement::Pager) fn frame_generation_on() -> boo
         })
 }
 
-/// stream auto (on by default, `0` off): with no `--stream-budget`,
-/// a card under 10 GB has the title's streamed pool held to a share of its
-/// memory, so the pool, our own copies and (with frame generation) its
-/// pictures fit beside each other instead of pushing textures out of the card
-/// and back every few frames. Of the card's memory: 2/5 with frame
-/// generation, 12/25 without on a card of 7 GB and up, 1/3 below (1/4 with
-/// frame generation). Only ever lowers the title's own budget.
+/// Automatic streaming limit in bytes when no `--stream-budget` is supplied.
+/// Zero leaves the title's budget unchanged. A limit can only lower it.
 #[inline]
 pub(in crate::Graphics::MemoryManagement::Pager) const fn auto_budget(
     card: u64,
@@ -103,7 +98,12 @@ pub(in crate::Graphics::MemoryManagement::Pager) const fn auto_budget(
     }
     let (num, den) = if card >= EIGHT_GB_CLASS
     {
-        /*8 GB tier: ~3.20 GB w/ FG, ~3.84 GB w/o FG (reduces ground/wall mip pop-in while staying safely below DXGI budget).*/
+        if crate::Graphics::Dxgi::VramTier::from_dedicated_bytes(card).is_8gb_class()
+        {
+            // Leave 4 GiB of the 5.5 GiB target for other allocations, even with frame generation.
+            return 1536 << 20;
+        }
+        // Keep proportional limits for 10 GB cards reporting less than 10 GiB.
         if frame_gen { (2, 5) } else { (12, 25) }
     }
     else if card >= SIX_GB_CLASS
@@ -462,4 +462,40 @@ pub(in crate::Graphics::MemoryManagement::Pager) static STATE: Mutex<Option<Stat
 pub(in crate::Graphics::MemoryManagement::Pager) fn state()
 -> std::sync::MutexGuard<'static, Option<State>> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn auto_budget_caps_8gb_cards_with_or_without_frame_generation() {
+        for frame_gen in [false, true] {
+            for mb in [7_168u64, 7_968, 8_192, 8_704] {
+                assert_eq!(auto_budget(mb << 20, frame_gen), 1536 << 20);
+            }
+        }
+    }
+
+    #[test]
+    fn auto_budget_keeps_high_end_unthrottled_and_scales_smaller_cards() {
+        const GIB: u64 = 1 << 30;
+        assert_eq!(auto_budget(0, false), 0);
+        assert_eq!(auto_budget(10 * GIB, false), 0);
+        assert_eq!(auto_budget(16 * GIB, false), 0);
+        assert_eq!(auto_budget(16 * GIB, true), 0);
+
+        // Some 10 GB cards report slightly less than 10 GiB through DXGI.
+        let ten_no_fg = auto_budget(10_067 << 20, false);
+        let ten_fg = auto_budget(10_067 << 20, true);
+        assert!(ten_no_fg > ten_fg && ten_fg > 3 * GIB);
+
+        let six_no_fg = auto_budget(6 * GIB, false);
+        let six_fg = auto_budget(6 * GIB, true);
+        assert!(six_no_fg > six_fg && six_fg > GIB);
+
+        let four_no_fg = auto_budget(4 * GIB, false);
+        let four_fg = auto_budget(4 * GIB, true);
+        assert!(four_no_fg > four_fg && four_fg > 0);
+    }
 }

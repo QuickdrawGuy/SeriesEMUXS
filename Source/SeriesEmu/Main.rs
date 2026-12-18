@@ -158,9 +158,8 @@ fn main() -> Result<()> {
             #[cfg(not(windows))]
             let fromLauncher = Console::SeriesX;
             let console = if series_s { Console::SeriesS } else { console.unwrap_or(fromLauncher) };
-            // Stream budget 2816 MB: trims distant off-screen city blocks while
-            // rooms and characters stay full-poly.
-            let stream_budget = stream_budget.or(Some(2816));
+            // Let Pager::auto_budget() size the stream pool from GPU VRAM unless
+            // the user explicitly passes `--stream-budget`.
             Session::run(
                 &exe,
                 Unimplemented::Trap,

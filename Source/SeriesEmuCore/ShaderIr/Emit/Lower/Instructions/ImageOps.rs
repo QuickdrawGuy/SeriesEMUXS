@@ -268,6 +268,7 @@ impl<'a> Lower<'a>
         {
             "image_sample" | "image_sample_o" | "image_sample_cl" => (60, true),
             "image_sample_lz" | "image_sample_l" | "image_sample_lz_o" => (62, true),
+            "image_sample_l_o" if matches!(kind, 2 | 7) => (62, true),
             "image_sample_b" | "image_sample_b_cl" => (61, true),
             "image_sample_c_lz" => (65, true),
             "image_sample_d" | "image_sample_d_cl" => (63, true),
@@ -538,6 +539,62 @@ impl<'a> Lower<'a>
                 }
             }
 
+            /*Non-AMD explicit-level 2D sampling: move by half an 8-bit
+              subtexel step, rather than moving a corner sample half a texel.
+              Gather, compare, cube and integer-addressed loads do not enter
+              this path. Only the two spatial coordinates are changed.*/
+            #[cfg(test)]
+            let amd = crate::ShaderIr::Emit::TEST_SAMPLE_ROUNDING_AMD
+                .get()
+                .unwrap_or_else(host_is_amd);
+            #[cfg(not(test))]
+            let amd = host_is_amd();
+            let cs = if !amd && op == 62 && matches!(kind, 2 | 7)
+            {
+                let lod = if matches!(name, "image_sample_l" | "image_sample_l_o")
+                {
+                    let x = addrPacked(self, coordBase, coords)?;
+                    toFloat(self, x)
+                }
+                else
+                {
+                    self.s.m.f32(0)
+                };
+                let (i32t, f32t) = (self.s.t.i32, self.s.t.f32);
+                let dims = self.s.m.named_struct("dx.types.Dimensions", vec![i32t; 4]);
+                let z = self.s.m.i32(0);
+                let one = self.s.m.i32(1);
+                let d = self.s.op(c, "getDimensions", Attr::ReadOnly, dims, 72, &[h, z]);
+                /*Query the SRV's base mip once. Dimension >> level gives the
+                  actual size of each NPOT mip too. Clamp only this size query;
+                  the original floating LOD still goes to the sampler.*/
+                let levels = self.s.m.extract(c, d, 3);
+                let present = self.s.m.cmp(c, Pred::NE, levels, z);
+                let levels = self.s.m.select(c, present, levels, one);
+                let last = self.s.m.bin(c, Bin::Sub, levels, one);
+                let last = self.s.m.cast(c, Cast::UiToFp, last, f32t);
+                let zero_f = self.s.m.f32(0);
+                let bounded = self.binary(35, lod, zero_f);
+                let bounded = self.binary(36, bounded, last);
+                let mip = self.s.m.cast(c, Cast::FpToUi, bounded, i32t);
+                let step = self.s.m.f32((1.0f32 / 512.0).to_bits());
+                let mut moved = cs;
+                for (k, x) in moved.iter_mut().enumerate().take(2)
+                {
+                    let n = self.s.m.extract(c, d, k as u32);
+                    let n = self.s.m.bin(c, Bin::LShr, n, mip);
+                    let present = self.s.m.cmp(c, Pred::NE, n, z);
+                    let n = self.s.m.select(c, present, n, one);
+                    let n = self.s.m.cast(c, Cast::UiToFp, n, f32t);
+                    let by = self.s.m.bin(c, Bin::SDiv, step, n);
+                    *x = self.s.m.bin(c, Bin::Add, *x, by);
+                }
+                moved
+            }
+            else
+            {
+                cs
+            };
             let mut args = Vec::with_capacity(16);
             args.extend_from_slice(&[h, sh, cs[0], cs[1], cs[2], cs[3]]);
 
@@ -694,7 +751,7 @@ impl<'a> Lower<'a>
                 }
                 62 =>
                 {
-                    let lod = if name == "image_sample_l"
+                    let lod = if matches!(name, "image_sample_l" | "image_sample_l_o")
                     {
                         let x = addrPacked(self, coordBase, coords)?;
                         toFloat(self, x)
